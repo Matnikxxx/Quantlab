@@ -20,6 +20,7 @@ jobs:
     env:
       QUANTLAB_API_URL: ${{ vars.QUANTLAB_API_URL || 'https://quantlab-api.nicholasmathebula95.workers.dev' }}
       QUANTLAB_ENGINE_TOKEN: ${{ secrets.QUANTLAB_ENGINE_TOKEN }}
+      TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
       IN_REQUEST_ID: ${{ inputs.request_id }}
       IN_INSTRUMENTS: ${{ inputs.instruments }}
       IN_START: ${{ inputs.start }}

@@ -73,6 +73,8 @@ def validate(cfg: dict) -> dict:
     """Return a normalised config (defaults filled) or raise ConfigError."""
     cfg = deep_merge(DEFAULTS, cfg or {})
     e: list[str] = []
+    if cfg["data"]["provider"] not in ("twelvedata", "dukascopy", "csv_import"):
+        e.append("data.provider must be twelvedata, dukascopy or csv_import")
     _subset("instruments", cfg["instruments"], LIMITS["instruments"], e)
     _subset("timeframes", cfg["timeframes"], LIMITS["timeframes"], e)
     _subset("sessions", cfg["sessions"], LIMITS["sessions"], e)

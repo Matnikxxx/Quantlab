@@ -142,7 +142,7 @@ def main(argv=None):
 
 
 def dispatch(a, backend, cfg, cfg_version, rk):
-    from .data.providers import DukascopyProvider
+    from .data.providers import get_provider
     if a.cmd == "collect":
         from .data.collect import collect
         start = date.fromisoformat(a.start or cfg["research"]["history_start"])
@@ -153,7 +153,8 @@ def dispatch(a, backend, cfg, cfg_version, rk):
             n[0] += 1
             if n[0] % 20 == 0:
                 backend.workflow_update(rk, stage=f"downloading {sym} {d}", days_fetched=n[0], instruments=cfg["instruments"])
-        rep = collect(backend, cfg["instruments"], start, end, cache_dir=a.cache_dir, progress=prog, max_days=a.max_days)
+        rep = collect(backend, cfg["instruments"], start, end, provider=get_provider(cfg["data"]["provider"]),
+                      cache_dir=a.cache_dir, progress=prog, max_days=a.max_days)
         backend.upsert("coverage", [dict(v["coverage"], id=f"{rep['provider']}:{s}", updated_at=datetime.now(timezone.utc).isoformat())
                                     for s, v in rep["symbols"].items()])
         if rep["outage"]:
@@ -174,7 +175,7 @@ def dispatch(a, backend, cfg, cfg_version, rk):
             from .data.collect import collect
             backend.workflow_update(rk, stage="updating_data")
             out["data"] = collect(backend, cfg["instruments"], date.fromisoformat(cfg["research"]["history_start"]),
-                                  cache_dir=a.cache_dir)
+                                  provider=get_provider(cfg["data"]["provider"]), cache_dir=a.cache_dir)
             out["data"].pop("symbols", None)
         run = run_research(backend, cfg, cfg_version, rk, cache_dir=a.cache_dir, use_llm=not a.no_llm)
         out["research"] = {k: run[k] for k in ("summary_text", "categories", "validated", "candles_processed", "data_window")}
@@ -218,7 +219,7 @@ def dispatch(a, backend, cfg, cfg_version, rk):
         return {k: res[k] for k in ("status", "explanation")} | {"trades": len(res["trades"]), "key": key}
     if a.cmd == "paper":
         from .paper import run_paper
-        return run_paper(backend, cfg, cfg_version, rk, provider=DukascopyProvider(), cache_dir=a.cache_dir)
+        return run_paper(backend, cfg, cfg_version, rk, provider=get_provider(cfg["data"]["provider"]), cache_dir=a.cache_dir)
     if a.cmd == "report":
         return make_reports(a, backend, cfg, rk)
     raise ValueError(a.cmd)

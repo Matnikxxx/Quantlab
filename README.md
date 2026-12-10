@@ -11,7 +11,7 @@ Research, validate and **paper-trade** intraday strategies on the NAS100, US30 a
 
 | Area | Where |
 |---|---|
-| Historical 1-minute data: Dukascopy public datafeed (or your CSV export), validated, stored as monthly Parquet in D1 object storage, incremental | `engine/quantlab/data/` |
+| Historical and live 1-minute data: Twelve Data free plan, with ETF proxies QQQ/DIA/SPY scaled to NAS100/US30/US500 (or your CSV export), validated, stored as monthly Parquet in D1 object storage, incremental | `engine/quantlab/data/` |
 | Resampling to 5m/15m/30m/1h/4h/1d (daily bars anchored at 17:00 New York, DST-aware) | `data/resample.py` |
 | ~280 causal features: trend, volatility, sessions, kill zones, and ICT concepts (liquidity, sweeps, FVG/iFVG, BOS/CHOCH/MSS, displacement, order/breaker/mitigation blocks, premium/discount, PDH/PDL, PWH/PWL, session and opening ranges) on every higher timeframe | `features/` |
 | Three research categories: ICT concepts, independent AI discovery (condition mining with FDR control, clustering), hybrid | `research/discovery.py` |
@@ -64,6 +64,7 @@ first data load, operating the platform, costs, backup and troubleshooting.
 
 - Paper passes run on a GitHub Actions schedule (every 15 minutes during sessions by default). This is periodic
   polling, not continuous monitoring, and GitHub can start scheduled runs late.
-- Dukascopy prices are BID quotes for CFDs; the engine adds a configured spread. Volume is tick count, not
-  exchange volume. Results from CFD data differ from futures.
+- Market data are ETF proxies (QQQ, DIA, SPY) scaled to index levels, during US regular hours only
+  (09:30-16:00 New York). They are not CFD quotes; the engine adds a configured spread and slippage. London-session
+  research needs a data source with pre-market hours.
 - Backtests and simulations are historical. They are not a promise of future results.

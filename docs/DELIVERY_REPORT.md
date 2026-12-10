@@ -20,8 +20,8 @@ Test results from this environment:
 
 | Suite | Result |
 |---|---|
-| Engine unit and integration (`engine/tests`) | 86 passed, 7 skipped (the 7 are the Worker E2E tests, which run under the script below) |
-| Worker E2E against wrangler dev with local D1 and R2 (`scripts/e2e.sh`) | 7 passed |
+| Engine unit and integration (`engine/tests`) | 90 passed, 8 skipped (the 8 are the Worker E2E tests, which run under the script below) |
+| Worker E2E against wrangler dev with a local D1 (`scripts/e2e.sh`) | 8 passed |
 | Real CLI replay through the Worker | ran, produced an explained `no_trade` result |
 | Dashboard Playwright smoke (10 pages × desktop and mobile, plus approve, simulate, replay and settings flows) | passed, no console errors |
 | JS vs Python simulator parity | 5 passed |
@@ -29,21 +29,25 @@ Test results from this environment:
 Positive and negative controls: a planted edge in synthetic data is found and validated. Pure noise is
 rejected (190 candidates, 0 validated).
 
-## 2. Waiting on your accounts or credentials
+## 2. Deployment status
 
-- Cloudflare deploy (Worker, D1, R2, Pages). There is no Cloudflare account in this environment, so **nothing
-  has been deployed**.
-- GitHub repository and secrets. This code exists only as a local git commit in this session.
+- Deployed and verified: Worker API (https://quantlab-api.nicholasmathebula95.workers.dev, health returns
+  `paper_only: true`, protected routes return 401 without a token), D1 migrations applied, dashboard on Pages
+  (https://quantlab-qdm.pages.dev) via the Deploy workflow. R2 is not used (it needs a payment method); files are
+  stored in D1.
+- Code: private GitHub repository Matnikxxx/Quantlab; tests pass on GitHub Actions.
+- Still needed: the `TWELVEDATA_API_KEY` GitHub secret for data and paper runs.
 - Optional `ANTHROPIC_API_KEY` for the AI analyst review. Never called during development.
 
 ## 3. Partial or unverified
 
-- **Market data: none obtained.** `datafeed.dukascopy.com` returned HTTP 429 to every request from this
-  container, including a final retry today. No real history has been downloaded or analysed. All research and
-  backtest results seen so far come from **synthetic test data** and mean nothing about real markets. Collection
-  from GitHub runners has not been verified. The CSV import path is the fallback.
+- **Market data.** Dukascopy refused every automated request (HTTP 429), from this container and from GitHub's
+  runners, so the default source is now Twelve Data's free plan with ETF proxies (QQQ/DIA/SPY scaled to index
+  levels), regular US hours only. Real 1-minute bars were fetched and validated for November 2026. A full
+  multi-year collection and any research on real data are still to run. Results seen so far come from synthetic
+  test data.
 - GitHub `return_run_details` response field names are handled defensively; tested only against a mock.
-- Deploy workflow and real GitHub dispatch: written, not run.
+- Dispatch from the dashboard through the Worker to GitHub is not yet exercised live (direct dispatch works).
 
 ## 4. Not implemented
 

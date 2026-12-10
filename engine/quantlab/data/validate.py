@@ -33,7 +33,11 @@ class QualityReport:
 
 
 def _expected_break(start: pd.Timestamp, end: pd.Timestamp) -> bool:
-    """Weekend closure or the daily CFD maintenance break (~21:00-23:15 UTC, DST dependent)."""
+    """Weekend closure, the daily CFD maintenance break (~21:00-23:15 UTC, DST dependent), or, for
+    regular-hours-only data (ETF proxies), the overnight/holiday gap that ends at the 09:30 New York open."""
+    ny = end.tz_convert("America/New_York")
+    if (ny.hour, ny.minute) == (9, 30):
+        return True
     if (end - start) >= pd.Timedelta(hours=30):
         return start.weekday() >= 4 and end.weekday() in (6, 0)  # Fri->Sun/Mon
     if (end - start) <= pd.Timedelta(minutes=135):
@@ -109,8 +113,12 @@ def validate_candles(df: pd.DataFrame, symbol: str, freq: str = "1min", now: pd.
     return df, rep
 
 
-def is_fresh(last_ts: pd.Timestamp, now: pd.Timestamp, max_minutes: float = 30) -> bool:
-    """Freshness only matters while the market is open (Sun 23:00 - Fri 21:00 UTC approx)."""
+def is_fresh(last_ts: pd.Timestamp, now: pd.Timestamp, max_minutes: float = 30, rth_only: bool = False) -> bool:
+    """Freshness only matters while the market is open: Sun 23:00 - Fri 21:00 UTC approx for CFDs,
+    09:30-16:00 New York on weekdays for regular-hours data (holidays then read as stale: no decisions)."""
     wd, h = now.weekday(), now.hour
     market_closed = wd == 5 or (wd == 6 and h < 23) or (wd == 4 and h >= 21)
+    if rth_only:
+        ny = now.tz_convert("America/New_York")
+        market_closed = ny.weekday() >= 5 or not (9 * 60 + 30 + max_minutes <= ny.hour * 60 + ny.minute <= 16 * 60)
     return market_closed or (now - last_ts) <= pd.Timedelta(minutes=max_minutes)

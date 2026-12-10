@@ -10,6 +10,12 @@ DukascopyProvider
     The feed rate-limits (HTTP 429); we back off and report an outage rather than
     returning partial data as complete.
 
+TwelveDataProvider
+    Twelve Data REST API (api.twelvedata.com), free Basic plan: 1-minute bars for US ETFs during
+    regular US hours only (09:30-16:00 New York), real exchange volume. The ETFs QQQ, DIA and SPY
+    stand in for NAS100, US30 and US500; prices are multiplied by a fixed factor so they sit at
+    index-like levels (instrument limits and point-based costs stay valid). Proxy data, not CFD quotes.
+
 CsvProvider
     User-supplied exports (MT4/MT5/Dukascopy JForex/HistData style). Columns are
     auto-detected; timezone of the export must be declared.
@@ -20,6 +26,7 @@ from __future__ import annotations
 
 import io
 import lzma
+import os
 import struct
 import time
 from dataclasses import dataclass, field
@@ -182,6 +189,115 @@ class DukascopyProvider:
             d += timedelta(days=1)
         frames = [f for f in frames if not f.empty]
         return pd.concat(frames).sort_index() if frames else pd.DataFrame(columns=COLUMNS)
+
+
+class TwelveDataProvider:
+    name = "twelvedata"
+    volume_type = "actual"
+    price_side = "last"
+    session_hours = "rth"  # regular US hours only on the free plan
+    BASE = "https://api.twelvedata.com"
+    PROXY = {"NAS100": ("QQQ", 41.0), "US30": ("DIA", 100.0), "US500": ("SPY", 10.0)}
+    PAGE = 5000  # max bars per request
+
+    def __init__(self, api_key: str | None = None, session: requests.Session | None = None, min_interval: float = 7.6,
+                 max_retries: int = 4, timeout: float = 30.0, sleep=time.sleep):
+        self.key = api_key or os.environ.get("TWELVEDATA_API_KEY")
+        if not self.key:
+            raise ProviderError("TWELVEDATA_API_KEY is not set")
+        self.http = session or requests.Session()
+        self.min_interval, self.max_retries, self.timeout, self.sleep = min_interval, max_retries, timeout, sleep
+        self._last = 0.0
+        self._months = {}
+        self.stats = FetchStats()
+
+    def _get(self, params: dict) -> list:
+        for attempt in range(self.max_retries + 1):
+            wait = self.min_interval - (time.monotonic() - self._last)
+            if wait > 0:
+                self.sleep(wait)
+            self._last = time.monotonic()
+            self.stats.requests += 1
+            try:
+                r = self.http.get(f"{self.BASE}/time_series", params=params, timeout=self.timeout,
+                                  headers={"Authorization": f"apikey {self.key}"})
+                d = r.json()
+            except (requests.RequestException, ValueError) as ex:
+                self.stats.failures += 1
+                err = ProviderError(f"Twelve Data request failed: {ex}")
+            else:
+                if d.get("status") != "error":
+                    return d.get("values") or []
+                code, msg = d.get("code"), str(d.get("message", ""))[:200]
+                if code == 400 and "No data is available" in msg:
+                    return []
+                if code == 429:
+                    self.stats.rate_limited += 1
+                    err = RateLimited(f"Twelve Data rate limit: {msg}")
+                    if attempt < self.max_retries:
+                        self.sleep(61.0)  # credits reset each minute
+                        continue
+                else:
+                    self.stats.failures += 1
+                    err = ProviderError(f"Twelve Data error {code}: {msg}")
+                    if code in (400, 401, 403, 404):
+                        break  # not transient
+            if attempt < self.max_retries:
+                self.sleep(min(60.0, 2.0 * 2 ** attempt))
+        self.stats.errors.append(str(err))
+        raise err
+
+    def _series(self, symbol: str, start: datetime, end: datetime) -> pd.DataFrame:
+        """1-minute bars with start <= ts < end (UTC), paginated, scaled to the index-like level."""
+        etf, k = self.PROXY[instruments.get(symbol).symbol]
+        # a capped response holds the NEWEST bars of the range, so page backwards from `end`
+        rows, cur = [], end
+        while cur > start:
+            vals = self._get({"symbol": etf, "interval": "1min", "timezone": "UTC", "order": "asc", "outputsize": self.PAGE,
+                              "start_date": start.strftime("%Y-%m-%d %H:%M:%S"), "end_date": cur.strftime("%Y-%m-%d %H:%M:%S")})
+            rows = vals + rows
+            if len(vals) < self.PAGE:
+                break
+            cur = datetime.fromisoformat(vals[0]["datetime"]).replace(tzinfo=timezone.utc)
+        if not rows:
+            return pd.DataFrame(columns=COLUMNS, index=pd.DatetimeIndex([], tz="UTC", name="ts"))
+        df = pd.DataFrame(rows)
+        df.index = pd.DatetimeIndex(pd.to_datetime(df.pop("datetime")).dt.tz_localize("UTC"), name="ts")
+        df = df[COLUMNS].astype(float)
+        df[["open", "high", "low", "close"]] *= k
+        df = df[~df.index.duplicated(keep="last")].sort_index()
+        return df[(df.index >= pd.Timestamp(start)) & (df.index < pd.Timestamp(end))]
+
+    def fetch_day(self, symbol: str, d: date) -> pd.DataFrame:
+        # one request per month (~8,200 bars, 2 pages) instead of one per day: the free plan allows 800/day
+        key = (symbol, d.year, d.month)
+        if key not in self._months:
+            ms = datetime(d.year, d.month, 1, tzinfo=timezone.utc)
+            me = datetime(d.year + (d.month == 12), d.month % 12 + 1, 1, tzinfo=timezone.utc)
+            self._months[key] = self._series(symbol, ms, min(me, datetime.now(timezone.utc)))
+        m = self._months[key]
+        df = m[m.index.date == d]
+        if df.empty:
+            self.stats.empty_days += 1
+        return df
+
+    def fetch_recent(self, symbol: str, now: datetime, hours: int = 6) -> pd.DataFrame:
+        df = self._series(symbol, now - timedelta(hours=hours), now)
+        return df[df.index + pd.Timedelta(minutes=1) <= pd.Timestamp(now)]  # drop the minute still forming
+
+    def fetch_range(self, symbol: str, start: date, end: date, skip=frozenset(), progress=None) -> pd.DataFrame:
+        df = self._series(symbol, datetime(start.year, start.month, start.day, tzinfo=timezone.utc),
+                          datetime(end.year, end.month, end.day, tzinfo=timezone.utc) + timedelta(days=1))
+        return df[~pd.Index(df.index.date).isin(skip)] if skip else df
+
+
+def get_provider(name: str):
+    """Provider used for automatic collection and paper passes (csv_import has no live source)."""
+    if name == "twelvedata":
+        return TwelveDataProvider()
+    if name == "dukascopy":
+        return DukascopyProvider()
+    raise ProviderError(f"provider {name!r} cannot download data; use import-csv")
 
 
 class CsvProvider:

@@ -141,7 +141,7 @@ def test_store_roundtrip_and_incremental_collect(tmp_path):
     rep = collect(backend, ["NAS100"], date(2024, 1, 1), date(2024, 2, 5), provider=Fake(), cache_dir=tmp_path / "c")
     jan = [c for c in calls if c.month == 1]
     assert len(jan) == 27  # 31 days minus 4 Saturdays
-    st = CandleStore(backend, tmp_path / "c")
+    st = CandleStore(backend, tmp_path / "c", "dukascopy")
     man = st.manifest("NAS100")
     assert man["months"]["2024-01"]["complete"] is True
     calls.clear()
@@ -167,5 +167,80 @@ def test_collect_outage_does_not_mark_complete(tmp_path):
 
     rep = collect(backend, ["US30"], date(2024, 1, 1), date(2024, 1, 31), provider=Flaky(), cache_dir=tmp_path / "c")
     assert rep["outage"] is True
-    man = CandleStore(backend, tmp_path / "c").manifest("US30")
+    man = CandleStore(backend, tmp_path / "c", "dukascopy").manifest("US30")
     assert man["months"]["2024-01"]["complete"] is False
+
+
+class _Resp:
+    def __init__(self, d):
+        self._d = d
+
+    def json(self):
+        return self._d
+
+
+class _TDSession:
+    """Fake Twelve Data: 1-minute bars 14:30-20:59 UTC on weekdays; a capped page holds the newest bars."""
+    def __init__(self, page, fail_first_with=None):
+        self.page, self.calls, self.fail = page, [], fail_first_with
+
+    def get(self, url, params, timeout, headers):
+        self.calls.append((params, headers))
+        if self.fail:
+            d, self.fail = self.fail, None
+            return _Resp(d)
+        s = pd.Timestamp(params["start_date"], tz="UTC")
+        e = pd.Timestamp(params["end_date"], tz="UTC")
+        idx = [t for t in pd.date_range(s, e - pd.Timedelta("1min"), freq="1min")
+               if t.weekday() < 5 and (14, 30) <= (t.hour, t.minute) <= (20, 59)][-self.page:]  # newest bars, like the API
+        if not idx:
+            return _Resp({"code": 400, "message": "No data is available on the specified dates.", "status": "error"})
+        return _Resp({"values": [{"datetime": t.strftime("%Y-%m-%d %H:%M:%S"), "open": "500", "high": "501", "low": "499",
+                                  "close": "500.5", "volume": "1000"} for t in idx]})
+
+
+def test_twelvedata_pages_scales_and_sends_key_in_header():
+    from quantlab.data.providers import TwelveDataProvider
+    sess = _TDSession(page=100)
+    p = TwelveDataProvider("k", session=sess, sleep=lambda s: None)
+    p.PAGE = 100
+    df = p.fetch_range("US500", date(2024, 6, 3), date(2024, 6, 3))
+    assert len(df) == 390 and len(sess.calls) == 4  # 390 bars in pages of 100
+    assert df["close"].iloc[0] == 5005.0  # SPY x 10
+    assert df.index.is_monotonic_increasing and not df.index.duplicated().any()
+    assert all(h == {"Authorization": "apikey k"} for _, h in sess.calls) and all("apikey" not in pr for pr, _ in sess.calls)
+    assert sess.calls[0][0]["symbol"] == "SPY"
+    assert p.fetch_range("US500", date(2024, 6, 8), date(2024, 6, 8)).empty  # Saturday
+
+
+def test_twelvedata_month_cache_and_rate_limit_retry():
+    from quantlab.data.providers import TwelveDataProvider
+    sess = _TDSession(page=5000, fail_first_with={"code": 429, "message": "credits used", "status": "error"})
+    slept = []
+    p = TwelveDataProvider("k", session=sess, sleep=slept.append)
+    a = p.fetch_day("NAS100", date(2024, 6, 3))
+    n = len(sess.calls)
+    b = p.fetch_day("NAS100", date(2024, 6, 4))
+    assert len(a) == len(b) == 390 and len(sess.calls) == n  # second day served from the month already fetched
+    assert 61.0 in slept and p.stats.rate_limited == 1
+
+
+def test_twelvedata_hard_error_not_retried():
+    from quantlab.data.providers import ProviderError, TwelveDataProvider
+    sess = _TDSession(page=10, fail_first_with={"code": 401, "message": "bad key", "status": "error"})
+    with pytest.raises(ProviderError):
+        TwelveDataProvider("k", session=sess, sleep=lambda s: None).fetch_range("US30", date(2024, 6, 3), date(2024, 6, 3))
+    assert len(sess.calls) == 1
+
+
+def test_rth_gaps_expected_and_freshness():
+    from quantlab.data.validate import is_fresh
+    days = pd.date_range("2024-06-03", "2024-06-07", freq="D", tz="UTC")
+    idx = pd.DatetimeIndex([t for d in days for t in pd.date_range(d + pd.Timedelta("13h30min"), d + pd.Timedelta("19h59min"), freq="1min")], name="ts")
+    df = pd.DataFrame({"open": 18000.0, "high": 18001.0, "low": 17999.0, "close": 18000.5, "volume": 10.0}, index=idx)
+    _, q = validate_candles(df, "NAS100", now=pd.Timestamp("2024-06-10", tz="UTC"))
+    assert q.missing_minutes_in_session == 0  # overnight gaps end at the 09:30 New York open
+    open_ = pd.Timestamp("2024-06-04 15:00", tz="UTC")  # 11:00 New York
+    assert not is_fresh(open_ - pd.Timedelta("2h"), open_, 30, rth_only=True)
+    assert is_fresh(open_ - pd.Timedelta("10min"), open_, 30, rth_only=True)
+    assert is_fresh(open_ - pd.Timedelta("20h"), pd.Timestamp("2024-06-04 03:00", tz="UTC"), 30, rth_only=True)  # closed

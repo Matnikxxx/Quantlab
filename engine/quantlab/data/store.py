@@ -17,7 +17,7 @@ import pandas as pd
 
 
 class CandleStore:
-    def __init__(self, backend, cache_dir: str | Path = ".cache", provider: str = "dukascopy"):
+    def __init__(self, backend, cache_dir: str | Path = ".cache", provider: str = "twelvedata"):
         self.backend = backend
         self.cache = Path(cache_dir)
         self.provider = provider

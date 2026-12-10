@@ -84,6 +84,6 @@ export function validateConfig(input) {
   num("execution.limit_expiry_bars", x.limit_expiry_bars, 1, 500, true);
   num("execution.leverage", x.leverage, 1, 500);
   if (!["lower_tf_then_conservative", "conservative"].includes(x.ambiguity)) e.push("execution.ambiguity invalid");
-  if (c.data?.provider && !["dukascopy", "csv_import"].includes(c.data.provider)) e.push("data.provider must be dukascopy or csv_import");
+  if (c.data?.provider && !["twelvedata", "dukascopy", "csv_import"].includes(c.data.provider)) e.push("data.provider must be twelvedata, dukascopy or csv_import");
   return e.length ? { errors: e } : { config: c };
 }

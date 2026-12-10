@@ -70,6 +70,7 @@ Secrets:
 | Name | Value |
 |---|---|
 | `QUANTLAB_ENGINE_TOKEN` | the `ENGINE_TOKEN` value |
+| `TWELVEDATA_API_KEY` | free Twelve Data key (twelvedata.com, Basic plan): the market-data source |
 | `CLOUDFLARE_API_TOKEN` | deployment token from step 3 |
 | `CLOUDFLARE_ACCOUNT_ID` | optional; defaults to this deployment's account |
 | `ANTHROPIC_API_KEY` | optional; omit to run research without the AI analyst |
@@ -102,10 +103,16 @@ appear on the Overview page.
 
 Data sources:
 
-- **Dukascopy public datafeed** (default). Public historical 1-minute BID candles for CFDs, no account. It
-  rate-limits aggressively (HTTP 429). The collector backs off and retries; if a run ends with errors, run it
-  again later or use `max_days` to fetch in smaller batches. During development this datafeed returned HTTP 429
-  to every request from the build container, so collection from GitHub runners is **not yet verified**.
+- **Twelve Data** (default, `data.provider = "twelvedata"`). Free Basic plan: 800 requests/day, 8/minute,
+  1-minute bars for US ETFs with real exchange volume, verified back to December 2023. **Regular US hours only
+  (09:30-16:00 New York)**; pre-market data is a paid plan. The ETFs stand in for the indices and are scaled to
+  index-like levels: NAS100 = QQQ x 41, US30 = DIA x 100, US500 = SPY x 10. This is proxy data, not CFD quotes:
+  levels differ slightly from the real index and drift by under 1% a year (ETF fees and dividends), which does not
+  affect intraday research. Because there is no data outside US hours, research and paper trading default to the
+  New York session; London-session and Asian/London-range features are mostly empty. One month of one instrument
+  costs 2 requests, so 3 years of 3 instruments is about 220 requests (about 30 minutes at the free rate).
+- **Dukascopy public datafeed** (`data.provider = "dukascopy"`). Public CFD candles, but it answered HTTP 429 to
+  every automated request tested, from this build container and from GitHub's runners. Kept for reference only.
 - **Your own CSV export** (e.g. from your platform's history centre). Import it locally with the engine
   pointed at the API:
 
@@ -125,8 +132,8 @@ cd engine && QUANTLAB_API_URL=https://... QUANTLAB_ENGINE_TOKEN=... python -m qu
 3. **Approve**: on a strategy page, *Approve for paper trading*. Only `validated` strategies can be approved
    unless you explicitly acknowledge that a strategy failed validation. A new research result never replaces an
    approved strategy: a changed spec becomes a new version that needs its own approval.
-4. **Paper trade**: Paper Trading, *Start paper trading*. Passes run every 15 minutes, 06:00 to 21:59 UTC on
-   weekdays (`.github/workflows/paper.yml`). *Stop* disables new entries; open positions are still managed until
+4. **Paper trade**: Paper Trading, *Start paper trading*. Passes run every 15 minutes, 13:00 to 21:59 UTC on
+   weekdays (US regular hours across both DST periods) (`.github/workflows/paper.yml`). *Stop* disables new entries; open positions are still managed until
    they close. If data is stale, the pass records a `data_stale` event and makes no decisions.
 5. **Replay** any session (Historical Replay) to see bar by bar why a strategy did or did not trade.
 6. **Monthly cycle** runs on the 1st of each month: updates data, re-runs research (skipping experiments already
@@ -149,8 +156,8 @@ the staleness check and display, the schedule itself lives in the workflow.
 | GitHub Actions | public repo: free standard runners; private repo on the Free plan: 2,000 min/month | see below |
 
 **Actions minutes are the only real constraint.** Each paper pass is a separate job of roughly 1 to 2 billed
-minutes. 64 passes/day × 22 weekdays ≈ 1,400 to 2,800 min/month, which can exceed the 2,000 free minutes of a
-private repository. Options: make the repository public (code only; data and results stay in your Cloudflare
+minutes. 36 passes/day × 22 weekdays ≈ 800 to 1,600 min/month, close to the 2,000 free minutes of a
+private repository once data and research runs are added. Options: make the repository public (code only; data and results stay in your Cloudflare
 account), or change the paper cron to every 30 minutes. With GitHub's default $0 spending limit, an exhausted
 allowance stops workflows; it does not bill you. Research runs are 10 to 60 minutes each, depending on history
 length and candidate count.
@@ -181,7 +188,8 @@ developers.cloudflare.com/r2/pricing, docs.github.com/billing (Actions), anthrop
 | Browser console shows a CORS error | Add the dashboard origin to `DASHBOARD_ORIGIN` and redeploy. |
 | *GitHub dispatch failed: HTTP 401/403/404* | `GITHUB_TOKEN` secret missing, expired, not scoped to this repository, or lacks Actions: Read and write; or `GITHUB_OWNER/REPO` wrong. |
 | A run stays *dispatched* | The Worker reconciles status when you open Workflow Monitor; check the GitHub link. |
-| Data collection errors with HTTP 429 | Dukascopy rate limit. Re-run later or with a smaller `max_days`; completed months are kept. |
+| Data collection errors with a Twelve Data rate limit | The free plan allows 8 requests/minute and 800/day; the collector waits and retries. If the daily quota is used up, re-run the next day; completed months are kept. |
+| `TWELVEDATA_API_KEY is not set` | Add the GitHub secret (section 4). |
 | Research finds 0 validated strategies | That is a valid result: no candidate passed the gates. Read the rejection reasons in the report. Do not loosen gates to get a green result. |
 | Paper pass reports `data_stale` | The data source did not return fresh candles (market closed, holiday, or provider outage). No trades are opened on stale data. |
 | *paper state version conflict* | Two passes overlapped; the later one stopped safely. The next pass continues normally. |

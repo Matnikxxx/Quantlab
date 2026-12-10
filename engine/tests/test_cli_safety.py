@@ -80,7 +80,7 @@ def test_no_order_placement_code_anywhere():
 
 
 def test_only_known_external_hosts():
-    allowed = {"datafeed.dukascopy.com", "api.github.com", "github.com", "api.anthropic.com", "api.cloudflare.com",
+    allowed = {"datafeed.dukascopy.com", "api.twelvedata.com", "api.github.com", "github.com", "api.anthropic.com", "api.cloudflare.com",
                "www.w3.org", "localhost", "127.0.0.1", "example.com", "example.workers.dev", "claude.com"}
     hosts = set()
     for p in CODE:
