@@ -1,6 +1,6 @@
 """Persistence backends used by the engine.
 
-ApiBackend   -> the Cloudflare Worker (D1 for records, R2 for objects). Used in GitHub Actions.
+ApiBackend   -> the Cloudflare Worker (D1 for records and objects). Used in GitHub Actions.
 LocalBackend -> a directory on disk. Used for tests and offline development.
 
 Both expose the same methods. All record writes are idempotent upserts keyed by `id`.
@@ -8,6 +8,7 @@ The engine token only grants the /api/engine/* routes; it cannot change user con
 """
 from __future__ import annotations
 
+import base64
 import json
 import time
 from pathlib import Path
@@ -42,7 +43,7 @@ class LocalBackend:
         cur = self.get_config()
         (self.root / "config.json").write_text(json.dumps({"version": cur["version"] + 1, "config": cfg}))
 
-    # --- objects (R2)
+    # --- objects (D1 via the Worker)
     def put_object(self, key: str, data: bytes, content_type: str = "application/octet-stream"):
         p = self.root / "objects" / key
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -117,7 +118,11 @@ class ApiBackend:
         return r.json()
 
     def put_object(self, key, data, content_type="application/octet-stream"):
-        r = self._req("PUT", "/api/engine/objects/" + quote(key), data=data, headers={"content-type": content_type})
+        # objects live in D1 as text: binary payloads (Parquet) travel base64-encoded
+        text = content_type.startswith("text/") or content_type == "application/json"
+        r = self._req("PUT", "/api/engine/objects/" + quote(key), data=data if text else base64.b64encode(data),
+                      headers={"content-type": "text/plain; charset=utf-8", "x-content-type": content_type,
+                               "x-encoding": "utf8" if text else "base64"})
         if r.status_code != 200:
             raise BackendError(f"object put failed {key}: HTTP {r.status_code} {r.text[:200]}")
 
@@ -127,7 +132,7 @@ class ApiBackend:
             return None
         if r.status_code != 200:
             raise BackendError(f"object get failed {key}: HTTP {r.status_code}")
-        return r.content
+        return base64.b64decode(r.content) if r.headers.get("x-encoding") == "base64" else r.content
 
     def upsert(self, kind, records):
         # small batches: the Worker free plan has a 10 ms CPU budget per request

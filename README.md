@@ -11,7 +11,7 @@ Research, validate and **paper-trade** intraday strategies on the NAS100, US30 a
 
 | Area | Where |
 |---|---|
-| Historical 1-minute data: Dukascopy public datafeed (or your CSV export), validated, stored as monthly Parquet in R2, incremental | `engine/quantlab/data/` |
+| Historical 1-minute data: Dukascopy public datafeed (or your CSV export), validated, stored as monthly Parquet in D1 object storage, incremental | `engine/quantlab/data/` |
 | Resampling to 5m/15m/30m/1h/4h/1d (daily bars anchored at 17:00 New York, DST-aware) | `data/resample.py` |
 | ~280 causal features: trend, volatility, sessions, kill zones, and ICT concepts (liquidity, sweeps, FVG/iFVG, BOS/CHOCH/MSS, displacement, order/breaker/mitigation blocks, premium/discount, PDH/PDL, PWH/PWL, session and opening ranges) on every higher timeframe | `features/` |
 | Three research categories: ICT concepts, independent AI discovery (condition mining with FDR control, clustering), hybrid | `research/discovery.py` |
@@ -21,7 +21,7 @@ Research, validate and **paper-trade** intraday strategies on the NAS100, US30 a
 | Analytics, investment simulator (replays the actual trade sequence), comparison, CSV/Markdown reports | `analytics/`, `reports.py`, `dashboard/simulator.js` |
 | Historical replay with no-trade explanations and near misses | `replay.py` |
 | Paper trading: periodic passes, idempotent trade ids, crash recovery, optimistic state locking, stale-data guard | `paper.py` |
-| Cloudflare Worker API + D1 (config versions, records, workflow runs, audit) + R2 (candles, trades, reports) | `worker/` |
+| Cloudflare Worker API + D1 (config versions, records, workflow runs, audit, and chunked object storage for candles, trades and reports; R2 is not used, so no payment method is needed) | `worker/` |
 | Dashboard (Cloudflare Pages, static, no build step) | `dashboard/` |
 | GitHub Actions: data, research, monthly, backtest, replay, paper, reports, tests, deploy | `.github/workflows/` |
 
@@ -42,7 +42,7 @@ cd engine && python -m pytest -q tests
 cd worker && npm ci && cd .. && bash scripts/e2e.sh
 ```
 
-`scripts/e2e.sh` starts the Worker with local D1 and R2, a GitHub API mock and the dashboard, then runs the
+`scripts/e2e.sh` starts the Worker with a local D1, a GitHub API mock and the dashboard, then runs the
 API end-to-end tests, a real CLI replay, and a Playwright smoke test of every dashboard page (desktop and mobile).
 
 Engine without the cloud (stores everything under `engine/.quantlab/`):
@@ -57,7 +57,7 @@ cd engine && python -m quantlab research --research-type all
 
 ## Deploy
 
-See [docs/SETUP.md](docs/SETUP.md): GitHub repository, Cloudflare (Workers, D1, R2, Pages), secrets,
+See [docs/SETUP.md](docs/SETUP.md): GitHub repository, Cloudflare (Workers, D1, Pages), secrets,
 first data load, operating the platform, costs, backup and troubleshooting.
 
 ## Honest limits

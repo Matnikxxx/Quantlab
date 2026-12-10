@@ -21,5 +21,5 @@ jobs:
       - run: cd worker && npm ci
       - name: Install Playwright for the dashboard smoke test
         run: npm install -g playwright@1 && npx playwright install --with-deps chromium
-      - name: Worker + D1 + R2 + dashboard end-to-end (local, GitHub API mocked)
+      - name: Worker + D1 + dashboard end-to-end (local, GitHub API mocked)
         run: NODE_PATH="$(npm root -g)" bash scripts/e2e.sh -q

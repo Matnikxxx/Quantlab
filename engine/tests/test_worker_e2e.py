@@ -141,3 +141,17 @@ def test_cors_only_for_allowed_origin():
     assert ok.headers.get("Access-Control-Allow-Origin") == "http://localhost:8080"
     no = requests.options(URL + "/api/config", headers={"Origin": "https://evil.example.com"})
     assert "Access-Control-Allow-Origin" not in no.headers
+
+
+def test_large_objects_chunked_in_d1():
+    b = ApiBackend(URL, "test-engine-token")
+    blob = os.urandom(1_300_000)  # base64 ~1.73 M chars -> 4 parts
+    b.put_object("candles/test/big.parquet", blob)
+    assert b.get_object("candles/test/big.parquet") == blob
+    b.put_object("candles/test/big.parquet", blob[:1000])  # shrinking removes stale parts
+    assert b.get_object("candles/test/big.parquet") == blob[:1000]
+    text = json.dumps([{"i": i, "note": "é" * 20} for i in range(30000)]).encode()
+    b.put_object("reports/test/big.json", text, "application/json")
+    assert b.get_object("reports/test/big.json") == text
+    r = api("GET", "/api/files/reports/test/big.json")
+    assert r.status_code == 200 and r.content == text

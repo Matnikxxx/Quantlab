@@ -1,4 +1,4 @@
-"""Persistent candle storage: monthly Parquet partitions in R2 (via backend) + local cache.
+"""Persistent candle storage: monthly Parquet partitions in object storage (D1, via backend) + local cache.
 
 Layout:  candles/{provider}/{symbol}/1m/{YYYY}-{MM}.parquet
          candles/{provider}/{symbol}/manifest.json

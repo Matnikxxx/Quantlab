@@ -13,10 +13,9 @@ jobs:
     timeout-minutes: 15
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
-      API_URL: ${{ vars.QUANTLAB_API_URL }}
-      DASHBOARD_ORIGIN: ${{ vars.DASHBOARD_ORIGIN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || '463c5b7550da2ca4a517dab91fc888b7' }}
+      API_URL: ${{ vars.QUANTLAB_API_URL || 'https://quantlab-api.nicholasmathebula95.workers.dev' }}
+      DASHBOARD_ORIGIN: ${{ vars.DASHBOARD_ORIGIN || 'https://quantlab-qdm.pages.dev' }}
       PAGES_PROJECT: ${{ vars.PAGES_PROJECT || 'quantlab' }}
       GH_OWNER: ${{ github.repository_owner }}
       GH_REPO: ${{ github.event.repository.name }}
@@ -26,12 +25,10 @@ jobs:
         with: { node-version: "22", cache: npm, cache-dependency-path: worker/package-lock.json }
       - name: Check configuration
         run: |
-          for v in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID D1_DATABASE_ID API_URL DASHBOARD_ORIGIN; do
+          for v in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID API_URL DASHBOARD_ORIGIN; do
             [ -n "${!v}" ] || { echo "::error::$v is not set (see docs/SETUP.md)"; exit 1; }
           done
       - run: cd worker && npm ci
-      - name: Bind the real D1 database id
-        run: sed -i "s/00000000-0000-0000-0000-000000000000/${D1_DATABASE_ID}/" worker/wrangler.toml
       - name: Apply D1 migrations
         run: cd worker && npx wrangler d1 migrations apply quantlab --remote
       - name: Deploy Worker API

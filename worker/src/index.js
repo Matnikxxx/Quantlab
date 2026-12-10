@@ -1,4 +1,4 @@
-// QuantLab API Worker — secure gateway between the dashboard, D1, R2 and GitHub Actions.
+// QuantLab API Worker — secure gateway between the dashboard, D1 and GitHub Actions.
 // PAPER-ONLY: this Worker has no broker integration. Its only outbound calls go to the GitHub
 // Actions API (to start/inspect/cancel workflows). Heavy research runs in GitHub Actions, not here.
 import { validateConfig, deepMerge, DEFAULTS } from "./config.js";
@@ -203,6 +203,26 @@ async function refreshRuns(env, rows) {
   return rows;
 }
 
+// ------------------------------------------------------------------ objects (D1, chunked)
+// Stored in D1 instead of R2 so the platform needs no payment method on file. Text objects (JSON,
+// Markdown, CSV) are stored as-is; binary ones (Parquet) arrive base64-encoded from the engine, so the
+// Worker never re-encodes large payloads (10 ms CPU budget on the free plan).
+const PART = 500_000; // characters per row: well under D1's 2 MB row limit
+const MAX_OBJECT = 40_000_000;
+async function objPut(env, key, data, encoding, contentType) {
+  const parts = Math.max(1, Math.ceil(data.length / PART)), ts = now();
+  const stmts = [env.DB.prepare("DELETE FROM objects WHERE key = ? AND part >= ?").bind(key, parts)];
+  for (let i = 0; i < parts; i++)
+    stmts.push(env.DB.prepare("INSERT OR REPLACE INTO objects (key, part, encoding, content_type, data, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(key, i, encoding, contentType, data.slice(i * PART, (i + 1) * PART), ts));
+  await env.DB.batch(stmts); // atomic: readers never see a half-written object
+}
+async function objGet(env, key) {
+  const r = await env.DB.prepare("SELECT encoding, content_type, data FROM objects WHERE key = ? ORDER BY part").bind(key).all();
+  if (!r.results.length) return null;
+  return { encoding: r.results[0].encoding, content_type: r.results[0].content_type, data: r.results.map((x) => x.data).join("") };
+}
+
 // ------------------------------------------------------------------ routes
 async function engineRoutes(req, env, url, parts) {
   const sub = parts[2];
@@ -211,12 +231,14 @@ async function engineRoutes(req, env, url, parts) {
     const key = decodeURIComponent(url.pathname.slice("/api/engine/objects/".length));
     if (!key || key.includes("..") || key.length > 512) return err(400, "bad key");
     if (req.method === "GET") {
-      const obj = await env.BUCKET.get(key);
+      const obj = await objGet(env, key);
       if (!obj) return err(404, "not found");
-      return new Response(obj.body, { headers: { "content-type": obj.httpMetadata?.contentType || "application/octet-stream", ...SEC } });
+      return new Response(obj.data, { headers: { "content-type": obj.content_type, "x-encoding": obj.encoding, ...SEC } });
     }
     if (req.method === "PUT") {
-      await env.BUCKET.put(key, req.body, { httpMetadata: { contentType: req.headers.get("content-type") || "application/octet-stream" } });
+      if (Number(req.headers.get("content-length") || 0) > MAX_OBJECT) return err(413, "object too large");
+      const enc = req.headers.get("x-encoding") === "base64" ? "base64" : "utf8";
+      await objPut(env, key, await req.text(), enc, req.headers.get("x-content-type") || "application/octet-stream");
       return json({ ok: true, key });
     }
   }
@@ -334,10 +356,11 @@ async function apiRoutes(req, env, url, parts) {
   if (a === "files") {
     const key = decodeURIComponent(url.pathname.slice("/api/files/".length));
     if (!FILE_PREFIXES.some((x) => key.startsWith(x)) || key.includes("..")) return err(403, "file not downloadable");
-    const obj = await env.BUCKET.get(key);
+    const obj = await objGet(env, key);
     if (!obj) return err(404, "not found");
     const name = key.split("/").pop();
-    return new Response(obj.body, { headers: { "content-type": obj.httpMetadata?.contentType || "application/octet-stream",
+    const data = obj.encoding === "base64" ? Uint8Array.from(atob(obj.data), (c) => c.charCodeAt(0)) : obj.data;
+    return new Response(data, { headers: { "content-type": obj.content_type,
       ...(p.get("download") ? { "content-disposition": `attachment; filename="${name}"` } : {}), ...SEC } });
   }
   if (a === "paper" && !b) {

@@ -17,7 +17,7 @@ runs:
     - if: inputs.llm == 'true'
       shell: bash
       run: pip install -r engine/requirements-llm.txt
-    # parquet cache only; R2 stays the source of truth
+    # parquet cache only; D1 object storage stays the source of truth
     - uses: actions/cache@v4
       with:
         path: engine/.cache

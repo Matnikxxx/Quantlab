@@ -1,4 +1,4 @@
-"""Incremental historical collection: provider -> validation -> monthly Parquet in R2.
+"""Incremental historical collection: provider -> validation -> monthly Parquet in object storage (D1).
 
 Months already marked complete are never downloaded again.  The current month only fetches
 days not yet fetched (plus the most recent day, which may have been partial).  A provider failure
