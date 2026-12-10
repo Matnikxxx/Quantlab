@@ -1,0 +1,30 @@
+# PAPER-ONLY platform: this workflow never places real orders and holds no broker credentials.
+name: Historical replay
+on:
+  workflow_dispatch:
+    inputs:
+      request_id: { required: false, type: string }
+      strategy: { required: true, type: string }
+      instrument: { required: true, type: string }
+      date: { description: "YYYY-MM-DD", required: true, type: string }
+      session: { required: false, type: string, default: both }
+      display_tf: { required: false, type: string, default: 5m }
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      QUANTLAB_API_URL: ${{ vars.QUANTLAB_API_URL }}
+      QUANTLAB_ENGINE_TOKEN: ${{ secrets.QUANTLAB_ENGINE_TOKEN }}
+      IN_REQUEST_ID: ${{ inputs.request_id }}
+      IN_STRATEGY: ${{ inputs.strategy }}
+      IN_INSTRUMENT: ${{ inputs.instrument }}
+      IN_DATE: ${{ inputs.date }}
+      IN_SESSION: ${{ inputs.session }}
+      IN_DISPLAY_TF: ${{ inputs.display_tf }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/engine-setup
+      - run: scripts/gh_run.sh replay

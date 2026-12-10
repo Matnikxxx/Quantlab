@@ -1,0 +1,22 @@
+# QuantLab API Worker. Replace database_id after `wrangler d1 create quantlab` (see docs/SETUP.md).
+name = "quantlab-api"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "quantlab"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "quantlab-data"
+
+[vars]
+# Comma-separated dashboard origins allowed by CORS, e.g. https://quantlab.pages.dev
+ALLOWED_ORIGINS = "http://localhost:8080"
+GITHUB_OWNER = ""
+GITHUB_REPO = ""
+GITHUB_REF = "main"
+# Secrets (never in this file): wrangler secret put ADMIN_TOKEN / ENGINE_TOKEN / GITHUB_TOKEN

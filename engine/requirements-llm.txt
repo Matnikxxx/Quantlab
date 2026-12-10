@@ -1,0 +1,2 @@
+# Optional: only installed when the ANTHROPIC_API_KEY secret is configured.
+anthropic

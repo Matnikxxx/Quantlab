@@ -1,0 +1,31 @@
+# PAPER-ONLY platform: this workflow never places real orders and holds no broker credentials.
+name: Data collection
+on:
+  schedule:
+    - cron: "41 22 * * 1-5"   # after the US cash close, weekdays
+  workflow_dispatch:
+    inputs:
+      request_id: { description: "set by the dashboard", required: false, type: string }
+      instruments: { description: "e.g. NAS100,US30,US500", required: false, type: string }
+      start: { description: "YYYY-MM-DD", required: false, type: string }
+      end: { description: "YYYY-MM-DD", required: false, type: string }
+      max_days: { description: "max days to fetch this run", required: false, type: string }
+permissions:
+  contents: read
+concurrency: { group: data, cancel-in-progress: false }
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      QUANTLAB_API_URL: ${{ vars.QUANTLAB_API_URL }}
+      QUANTLAB_ENGINE_TOKEN: ${{ secrets.QUANTLAB_ENGINE_TOKEN }}
+      IN_REQUEST_ID: ${{ inputs.request_id }}
+      IN_INSTRUMENTS: ${{ inputs.instruments }}
+      IN_START: ${{ inputs.start }}
+      IN_END: ${{ inputs.end }}
+      IN_MAX_DAYS: ${{ inputs.max_days }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/engine-setup
+      - run: scripts/gh_run.sh collect

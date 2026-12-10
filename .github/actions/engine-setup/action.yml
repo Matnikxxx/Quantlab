@@ -1,0 +1,25 @@
+name: Engine setup
+description: Python, engine dependencies and the candle cache
+inputs:
+  llm:
+    description: install the optional Anthropic SDK
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.13"
+        cache: pip
+        cache-dependency-path: engine/requirements*.txt
+    - shell: bash
+      run: pip install -r engine/requirements.txt
+    - if: inputs.llm == 'true'
+      shell: bash
+      run: pip install -r engine/requirements-llm.txt
+    # parquet cache only; R2 stays the source of truth
+    - uses: actions/cache@v4
+      with:
+        path: engine/.cache
+        key: candles-${{ github.run_id }}
+        restore-keys: candles-

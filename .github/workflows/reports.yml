@@ -1,0 +1,34 @@
+# PAPER-ONLY platform: this workflow never places real orders and holds no broker credentials.
+name: Reports
+on:
+  workflow_dispatch:
+    inputs:
+      request_id: { required: false, type: string }
+      kind: { description: "all | trades | strategies | compare | simulation", required: false, type: string, default: all }
+      strategies: { required: false, type: string }
+      start: { required: false, type: string }
+      end: { required: false, type: string }
+      sizing: { required: false, type: string }
+      risk_pct: { required: false, type: string }
+      capital: { required: false, type: string }
+permissions:
+  contents: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      QUANTLAB_API_URL: ${{ vars.QUANTLAB_API_URL }}
+      QUANTLAB_ENGINE_TOKEN: ${{ secrets.QUANTLAB_ENGINE_TOKEN }}
+      IN_REQUEST_ID: ${{ inputs.request_id }}
+      IN_KIND: ${{ inputs.kind }}
+      IN_STRATEGIES: ${{ inputs.strategies }}
+      IN_START: ${{ inputs.start }}
+      IN_END: ${{ inputs.end }}
+      IN_SIZING: ${{ inputs.sizing }}
+      IN_RISK_PCT: ${{ inputs.risk_pct }}
+      IN_CAPITAL: ${{ inputs.capital }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/engine-setup
+      - run: scripts/gh_run.sh report

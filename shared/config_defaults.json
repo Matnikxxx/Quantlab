@@ -1,0 +1,62 @@
+{
+  "limits": {
+    "hard_max_risk_per_trade_pct": 1.0,
+    "instruments": ["NAS100", "US30", "US500"],
+    "timeframes": ["1m", "5m", "15m", "30m", "1h", "4h", "1d"],
+    "research_types": ["ict", "independent", "hybrid", "all"],
+    "sessions": ["london", "newyork"],
+    "sizing_models": ["fixed", "compounding"],
+    "execution_timeframes": ["1m", "5m", "15m", "30m", "1h"],
+    "frequencies": ["manual", "weekly", "monthly"],
+    "data_refresh": ["manual", "daily", "weekly"]
+  },
+  "defaults": {
+    "instruments": ["NAS100", "US30", "US500"],
+    "timeframes": ["1m", "5m", "15m", "1h", "4h", "1d"],
+    "research_type": "all",
+    "sessions": ["london", "newyork"],
+    "session_times": {
+      "london": {"tz": "Europe/London", "start": "08:00", "end": "16:30"},
+      "newyork": {"tz": "America/New_York", "start": "09:30", "end": "16:00"},
+      "asia": {"tz": "America/New_York", "start": "19:00", "end": "00:00"}
+    },
+    "capital": {
+      "starting_capital": 1000,
+      "risk_per_trade_pct": 1.0,
+      "sizing": "compounding",
+      "max_positions": 3,
+      "max_total_risk_pct": 3.0,
+      "max_drawdown_pct": 25.0
+    },
+    "research": {
+      "history_start": "2023-01-01",
+      "history_end": null,
+      "backtest_start": null,
+      "backtest_end": null,
+      "execution_timeframe": "5m",
+      "frequency": "monthly",
+      "data_refresh": "daily",
+      "force_fresh": false,
+      "min_trades": 30,
+      "oos_fraction": 0.3,
+      "walk_forward_folds": 4,
+      "max_candidates_per_category": 40
+    },
+    "trading": {
+      "paper_enabled": false,
+      "replay_enabled": true,
+      "approved_strategies": [],
+      "monitoring_interval_min": 15
+    },
+    "execution": {
+      "spread_points": {"NAS100": 1.5, "US30": 2.5, "US500": 0.5},
+      "slippage_points": {"NAS100": 0.75, "US30": 1.0, "US500": 0.25},
+      "commission_per_unit_per_side": 0.0,
+      "entry_delay_bars": 0,
+      "limit_expiry_bars": 6,
+      "leverage": 20,
+      "ambiguity": "lower_tf_then_conservative"
+    },
+    "data": {"provider": "dukascopy"}
+  }
+}

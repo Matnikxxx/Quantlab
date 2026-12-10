@@ -1,0 +1,29 @@
+# PAPER-ONLY platform: this workflow never places real orders and holds no broker credentials.
+name: Monthly research cycle
+on:
+  schedule:
+    - cron: "17 3 1 * *"   # 1st of each month
+  workflow_dispatch:
+    inputs:
+      request_id: { required: false, type: string }
+      research_type: { required: false, type: string }
+      force_fresh: { required: false, type: string }
+permissions:
+  contents: read
+concurrency: { group: research, cancel-in-progress: false }
+jobs:
+  monthly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      QUANTLAB_API_URL: ${{ vars.QUANTLAB_API_URL }}
+      QUANTLAB_ENGINE_TOKEN: ${{ secrets.QUANTLAB_ENGINE_TOKEN }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      IN_REQUEST_ID: ${{ inputs.request_id }}
+      IN_RESEARCH_TYPE: ${{ inputs.research_type }}
+      IN_FORCE_FRESH: ${{ inputs.force_fresh }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/engine-setup
+        with: { llm: "${{ secrets.ANTHROPIC_API_KEY != '' }}" }
+      - run: scripts/gh_run.sh monthly
