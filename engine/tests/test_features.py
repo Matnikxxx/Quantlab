@@ -97,3 +97,17 @@ def test_mtf_join_uses_only_closed_htf_bars():
     row = f.iloc[500]
     closed = h1[h1["close_time"] <= row["close_time"]]
     assert row["h1_trend"] == h1f.loc[closed.index[-1], "trend"]
+
+
+def test_news_calendar_official_dates_and_window():
+    from quantlab.news import events, news_features
+    ev = events()
+    days = {(str(t.tz_convert("America/New_York").date()), e) for t, e in zip(ev["ts"], ev["event"])}
+    assert ("2024-11-07", "FOMC") in days and ("2025-10-24", "CPI") in days and ("2025-11-20", "NFP") in days
+    assert ("2025-10-03", "NFP") not in days  # cancelled in the 2025 shutdown: the first-Friday rule must not re-add it
+    assert ("2028-01-07", "NFP") in days       # years without official dates fall back to the rule
+    idx = pd.date_range("2024-11-07 13:00", "2024-11-07 21:00", freq="5min", tz="America/New_York").tz_convert("UTC")
+    f = news_features(idx)
+    ny = idx.tz_convert("America/New_York")
+    win = set(ny[f["news_window"].to_numpy() == 1].strftime("%H:%M"))
+    assert f["news_day"].all() and win == {f"{h}:{m:02d}" for h, m in [(13, 45), (13, 50), (13, 55)] + [(14, x) for x in range(0, 30, 5)]}

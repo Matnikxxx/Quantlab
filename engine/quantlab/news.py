@@ -2,10 +2,9 @@
 
 Sources, in order:
   1. shared/news_calendar.csv  (date,time_ny,event) - official dates you add, e.g. FOMC / CPI.
-  2. Non-Farm Payrolls by rule: first Friday of the month, 08:30 New York. BLS occasionally moves it
-     (holidays, shutdowns); the rule is labelled approximate and can be overridden by the CSV.
-No calendar is fetched from the internet: the official calendar hosts are not reachable from the
-research runners, and no dates are invented here.
+  2. Non-Farm Payrolls by rule (first Friday, 08:30 New York) ONLY for years the CSV has no NFP dates
+     for; labelled approximate. The CSV holds the official dates for 2023-2026.
+Nothing is fetched at run time; no dates are invented here.
 """
 from __future__ import annotations
 
@@ -43,9 +42,9 @@ def events(y0: int = 2015, y1: int = 2035, path: str = str(CSV)) -> pd.DataFrame
                 d = date.fromisoformat(r["date"].strip())
                 ev = (r.get("event") or "").strip().upper()
                 rows.append((d, (r.get("time_ny") or "08:30").strip(), ev, "calendar"))
-                listed.add((d.year, d.month, ev))
+                listed.add((d.year, ev))
     for d in _first_fridays(y0, y1):
-        if (d.year, d.month, "NFP") not in listed:
+        if (d.year, "NFP") not in listed:
             rows.append((d, "08:30", "NFP", "rule:first-friday (approximate)"))
     if not rows:
         return pd.DataFrame(columns=["ts", "event", "source"])

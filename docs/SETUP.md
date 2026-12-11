@@ -115,12 +115,12 @@ Data sources:
   volume, not scaled. They cost about 7 requests per month each (about 31,000 bars), so 4 years of the three pairs
   is about 1,000 requests: more than one day's 800-request quota. The collector stops cleanly when the daily
   quota runs out and the next run (the daily schedule, or a manual run after 00:00 UTC) continues.
-- **High-impact news ("red folder")**: the research engine marks news days and a window from 15 minutes before to
-  30 minutes after each release, and every deep-research candidate skips entries inside it. Non-Farm Payrolls use a
-  first-Friday rule (approximate). FOMC and CPI dates are NOT built in: the official calendars (federalreserve.gov,
-  bls.gov) could not be reached from the build environment and dates are not invented. Add official dates to
-  `shared/news_calendar.csv` (`date,time_ny,event`, e.g. `2026-12-16,14:00,FOMC`) and commit; the next run uses them.
-  A date-independent `release_window` feature (08:30, 10:00 and 14:00 New York) is always available.
+- **High-impact news ("red folder")**: `shared/news_calendar.csv` holds the official 2023-2026 dates of FOMC
+  statements (14:00 New York, from federalreserve.gov), CPI and Employment Situation/NFP (08:30, from bls.gov,
+  including the 2025 shutdown changes). The research engine marks news days and a window from 15 minutes before to
+  30 minutes after each release, and every deep-research candidate skips entries inside it. For later years add
+  official dates to the CSV (`date,time_ny,event`); until then NFP falls back to a first-Friday rule. A
+  date-independent `release_window` feature (08:30, 10:00 and 14:00 New York) is also available.
 - **Dukascopy public datafeed** (`data.provider = "dukascopy"`). Public CFD candles, but it answered HTTP 429 to
   every automated request tested, from this build container and from GitHub's runners. Kept for reference only.
 - **Your own CSV export** (e.g. from your platform's history centre). Import it locally with the engine
