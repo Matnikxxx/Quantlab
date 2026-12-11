@@ -12,6 +12,7 @@ on:
       force_fresh: { required: false, type: string }
       risk_pct: { description: "<= 1", required: false, type: string }
       capital: { required: false, type: string }
+      execution_tf: { description: "entry timeframe 1m|5m|15m|30m|1h", required: false, type: string }
 permissions:
   contents: read
 concurrency: { group: research, cancel-in-progress: false }
@@ -32,6 +33,7 @@ jobs:
       IN_FORCE_FRESH: ${{ inputs.force_fresh }}
       IN_RISK_PCT: ${{ inputs.risk_pct }}
       IN_CAPITAL: ${{ inputs.capital }}
+      IN_EXECUTION_TF: ${{ inputs.execution_tf }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/engine-setup

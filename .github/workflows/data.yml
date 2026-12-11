@@ -22,7 +22,7 @@ jobs:
       QUANTLAB_ENGINE_TOKEN: ${{ secrets.QUANTLAB_ENGINE_TOKEN }}
       TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
       IN_REQUEST_ID: ${{ inputs.request_id }}
-      IN_INSTRUMENTS: ${{ inputs.instruments }}
+      IN_INSTRUMENTS: ${{ inputs.instruments || 'NAS100,US30,US500,EURUSD,GBPUSD,XAUUSD' }}
       IN_START: ${{ inputs.start }}
       IN_END: ${{ inputs.end }}
       IN_MAX_DAYS: ${{ inputs.max_days }}

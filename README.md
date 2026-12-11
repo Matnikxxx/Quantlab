@@ -1,6 +1,6 @@
 # QuantLab: AI quantitative strategy research and paper trading
 
-Research, validate and **paper-trade** intraday strategies on the NAS100, US30 and US500 index CFDs.
+Research, validate and **paper-trade** intraday strategies on the NAS100, US30 and US500 index CFDs, EURUSD, GBPUSD and gold (XAUUSD).
 
 > **Paper trading only.** QuantLab has no broker integration, no order-placement code, no live-trading
 > credentials and no switch to enable real trading. All orders are simulated. A test
@@ -11,10 +11,10 @@ Research, validate and **paper-trade** intraday strategies on the NAS100, US30 a
 
 | Area | Where |
 |---|---|
-| Historical and live 1-minute data: Twelve Data free plan, with ETF proxies QQQ/DIA/SPY scaled to NAS100/US30/US500 (or your CSV export), validated, stored as monthly Parquet in D1 object storage, incremental | `engine/quantlab/data/` |
+| Historical and live 1-minute data: Twelve Data free plan, with ETF proxies QQQ/DIA/SPY scaled to NAS100/US30/US500 (US hours only) and spot EUR/USD, GBP/USD, XAU/USD (24h, no volume), or your CSV export; validated, stored as monthly Parquet in D1 object storage, incremental | `engine/quantlab/data/` |
 | Resampling to 5m/15m/30m/1h/4h/1d (daily bars anchored at 17:00 New York, DST-aware) | `data/resample.py` |
 | ~280 causal features: trend, volatility, sessions, kill zones, and ICT concepts (liquidity, sweeps, FVG/iFVG, BOS/CHOCH/MSS, displacement, order/breaker/mitigation blocks, premium/discount, PDH/PDL, PWH/PWL, session and opening ranges) on every higher timeframe | `features/` |
-| Three research categories: ICT concepts, independent AI discovery (condition mining with FDR control, clustering), hybrid | `research/discovery.py` |
+| Three research categories: ICT concepts, independent AI discovery (condition mining with FDR control, clustering), and deep top-down research: per instrument, mine higher-timeframe/day-context biases (1d/4h/1h bias, midnight open, previous-day and Asian range, ADR used, news days, kill zones) against a sign-flip null, try 8 entry models inside each bias, learn filters from in-sample losses, and write a research journal | `research/discovery.py`, `research/deep.py`, `features/context.py`, `news.py` |
 | Strategies as a JSON spec (whitelisted features and operators, no code execution), versioned | `strategy/spec.py` |
 | Event-driven backtester: market/limit entries, partial targets, spread, slippage, commission, delay, margin, max positions, max total risk, intrabar ambiguity resolved with 1m data or conservatively | `backtest/engine.py` |
 | Validation gates: in/out-of-sample, walk-forward with re-selection, regimes, sessions, instruments, cost stress, parameter stability, Bonferroni and Benjamini–Hochberg | `research/validation.py` |

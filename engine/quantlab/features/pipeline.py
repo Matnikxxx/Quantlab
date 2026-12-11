@@ -9,6 +9,7 @@ import pandas as pd
 from ..config import DEFAULTS
 from ..data.resample import TF_MINUTES, resample
 from ..sessions import session_flags
+from .context import context_features
 from .core import core_features
 from .ict import structure, session_levels
 
@@ -51,7 +52,7 @@ def build(m1: pd.DataFrame, exec_tf: str, htfs: list[str], session_times: dict |
             "mtf_aligned_bull": (tr > 0).all(axis=1).astype(np.int8),
             "mtf_aligned_bear": (tr < 0).all(axis=1).astype(np.int8),
             "mtf_conflict": ((tr > 0).any(axis=1) & (tr < 0).any(axis=1)).astype(np.int8)}, index=out.index)], axis=1)
-    return out
+    return pd.concat([out, context_features(out)], axis=1)
 
 
 def _prefix(tf: str) -> str:

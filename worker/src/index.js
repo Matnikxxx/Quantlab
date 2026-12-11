@@ -5,7 +5,7 @@ import { validateConfig, deepMerge, DEFAULTS } from "./config.js";
 
 const WORKFLOWS = {
   collect: { file: "data.yml", inputs: ["instruments", "start", "end", "max_days"] },
-  research: { file: "research.yml", inputs: ["instruments", "research_type", "timeframes", "sessions", "history_start", "force_fresh", "risk_pct", "capital"] },
+  research: { file: "research.yml", inputs: ["instruments", "research_type", "timeframes", "sessions", "history_start", "force_fresh", "risk_pct", "capital", "execution_tf"] },
   monthly: { file: "monthly.yml", inputs: ["research_type", "force_fresh"] },
   backtest: { file: "backtest.yml", inputs: ["strategies", "instruments", "sessions", "risk_pct", "capital"] },
   replay: { file: "replay.yml", inputs: ["strategy", "instrument", "date", "session", "display_tf"] },
@@ -22,7 +22,7 @@ const INPUT_RULES = {
   risk_pct: /^(0(\.\d{1,2})?|1(\.0{1,2})?)$/,           // hard cap: <= 1%
   strategies: /^(approved|[a-z0-9][a-z0-9\-_.@]{2,99}(,[a-z0-9][a-z0-9\-_.@]{2,99}){0,19})$/,
   strategy: /^[a-z0-9][a-z0-9\-_.@]{2,99}$/, instrument: /^(NAS100|US30|US500|EURUSD|GBPUSD|XAUUSD)$/, session: /^(london|newyork|both)$/,
-  display_tf: /^(1m|5m|15m|30m|1h)$/, kind: /^(all|trades|strategies|compare|simulation)$/, sizing: /^(fixed|compounding)$/,
+  display_tf: /^(1m|5m|15m|30m|1h)$/, execution_tf: /^(1m|5m|15m|30m|1h)$/, kind: /^(all|trades|strategies|compare|simulation)$/, sizing: /^(fixed|compounding)$/,
 };
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 const KINDS = new Set(["strategies", "trades", "experiments", "research_runs", "replays", "reports", "coverage", "equity", "events", "orders"]);

@@ -143,11 +143,12 @@ const pages = {
 
   async research() {
     const [runs, strat] = await Promise.all([api("/api/records/research_runs?limit=20"), api("/api/strategies?limit=500")]);
-    const cats = { ict: "ICT concept research", independent: "Independent AI discovery", hybrid: "Hybrid (ICT + AI filters)" };
+    const cats = { ict: "ICT concept research", independent: "Independent AI discovery", hybrid: "Deep top-down (bias + entry models)" };
     view.innerHTML = `<h1>AI Research Lab</h1><p class="muted">Research runs on GitHub Actions. Candidates are generated, screened in-sample, then validated out-of-sample, walk-forward, across regimes, with cost stress and multiple-testing correction. Nothing is approved automatically.</p>
       <div class="panel"><form id="rf" class="row">
         <label>Instruments<input name="instruments" value="NAS100,US30,US500,EURUSD,GBPUSD,XAUUSD"></label>
         <label>Research type${sel("research_type", ["all", "ict", "independent", "hybrid"], "all")}</label>
+        <label>Entry timeframe${sel("execution_tf", ["", "1m", "5m", "15m", "30m", "1h"], "")}</label>
         <label>Timeframes<input name="timeframes" placeholder="config default"></label>
         <label>Sessions${sel("sessions", ["", "london", "newyork", "london,newyork"], "")}</label>
         <label>History start<input name="history_start" type="date"></label>

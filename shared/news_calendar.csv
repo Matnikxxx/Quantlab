@@ -1,0 +1,4 @@
+# High-impact US releases used by the research engine (news_day / news_window features).
+# Add OFFICIAL dates only (federalreserve.gov FOMC calendar, bls.gov CPI / Employment Situation schedules).
+# time_ny is New York local time. Any NFP row for a month replaces the first-Friday rule for that month.
+date,time_ny,event

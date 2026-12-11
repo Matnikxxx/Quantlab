@@ -46,6 +46,8 @@ def overrides_from_args(a) -> dict:
         r["history_start"] = a.history_start
     if getattr(a, "force_fresh", None):
         r["force_fresh"] = a.force_fresh == "true"
+    if getattr(a, "execution_tf", None):
+        r["execution_timeframe"] = a.execution_tf
     if r:
         o["research"] = r
     return o
@@ -70,6 +72,8 @@ def main(argv=None):
         sp.add_argument("--risk-pct")
         sp.add_argument("--capital")
         sp.add_argument("--history-start")
+        sp.add_argument("--execution-tf", choices=["1m", "5m", "15m", "30m", "1h"],
+                        help="entry timeframe; higher timeframes up to 1d give the top-down context")
         sp.add_argument("--force-fresh", choices=["true", "false"])
         sp.add_argument("--cache-dir", default=os.environ.get("QUANTLAB_CACHE", ".cache"))
         return sp

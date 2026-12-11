@@ -15,7 +15,7 @@ from ..data.store import CandleStore
 from ..features.pipeline import add_forward_labels, build, feature_registry
 from ..sessions import session_mask
 from ..strategy.spec import spec_hash
-from . import discovery, narrative
+from . import deep, discovery, narrative
 from .validation import Validator
 
 
@@ -72,10 +72,8 @@ def run_research(backend, cfg, config_version, run_key, categories=None, force=N
     t0 = time.time()
     force = cfg["research"]["force_fresh"] if force is None else force
     cats = categories or (["ict", "independent", "hybrid"] if cfg["research_type"] == "all" else [cfg["research_type"]])
-    if "hybrid" in cats:  # hybrid needs both ingredient sets
-        need = {"ict", "independent"}
-    else:
-        need = set(cats)
+    need = set(cats)
+    journal: list[dict] = []
     prog = Progress(backend, run_key, 9)
     prog.stage("loading_data", instruments=cfg["instruments"])
     m1 = m1 if m1 is not None else load_data(backend, cfg, cache_dir=cache_dir)
@@ -105,7 +103,7 @@ def run_research(backend, cfg, config_version, run_key, categories=None, force=N
     known = _known_experiments(backend)
     maxc = cfg["research"]["max_candidates_per_category"]
     results = {"categories": {}, "validated": [], "rejected": [], "experiments": 0}
-    experiments, strategies = [], []
+    experiments, strategies, lessons = [], [], []
 
     def screen(cands, category):
         rows, skipped = [], 0
@@ -116,28 +114,39 @@ def run_research(backend, cfg, config_version, run_key, categories=None, force=N
                 skipped += 1
                 continue
             bt = validator.backtest(spec, end=cut)
-            r = [t["realized_r"] for t in bt.trades] if bt else []
-            rows.append({"spec": spec, "hash": h, "is_trades": len(r), "is_exp": float(np.mean(r)) if r else None})
+            tr = [{"signal_time": t["signal_time"], "realized_r": t["realized_r"]} for t in bt.trades] if bt else []
+            r = [t["realized_r"] for t in tr]
+            rows.append({"spec": spec, "hash": h, "is_trades": len(r), "is_exp": float(np.mean(r)) if r else None, "is_tr": tr})
+        return rows, select(rows), skipped
+
+    def select(rows):
         # in-sample screen: enough trades and positive expectancy; rank by expectancy x sqrt(n)
         min_is = max(10, int(cfg["research"]["min_trades"] * (1 - cfg["research"]["oos_fraction"])))
         ok = [x for x in rows if x["is_trades"] >= min_is and (x["is_exp"] or 0) > 0]
         ok.sort(key=lambda x: -x["is_exp"] * np.sqrt(x["is_trades"]))
-        return rows, ok[:maxc], skipped
+        return ok[:maxc]
 
-    ict_screened = []
     for cat in ["ict", "independent", "hybrid"]:
         if cat not in need and cat not in cats:
             continue
         prog.stage(f"generating_{cat}", experiments_completed=results["experiments"])
+        if cat == "hybrid":
+            known_lessons = load_lessons(backend)
+            if known_lessons:
+                deep.note(journal, "memory", f"Read {len(known_lessons)} lessons from earlier runs "
+                          f"({sum(1 for x in known_lessons if x.get('status') == 'validated')} validated, "
+                          f"{sum(1 for x in known_lessons if x.get('status') != 'validated')} rejected). Identical strategies "
+                          "already tested on the same data window are skipped; everything else is re-tested on its merits.")
         if cat == "ict":
             cands = discovery.ict_candidates(cfg)
         elif cat == "independent":
             cands = discovery.independent_candidates(cfg, mined, "pool", max_n=maxc)
         else:
-            cands = discovery.hybrid_candidates(cfg, [x["spec"] for x in ict_screened], mined, max_n=maxc)
+            cands = deep_candidates(feats, cut, cfg, journal)
         rows, survivors, skipped = screen(cands, cat)
-        if cat == "ict":
-            ict_screened = survivors
+        if cat == "hybrid":
+            rows, survivors = deep_refine(rows, survivors, screen, select, feats, cut, journal)
+        note_screen(journal, cat, cands, rows, survivors)
         if cat not in cats:
             continue
         n_trials = max(1, len(rows))
@@ -150,6 +159,13 @@ def run_research(backend, cfg, config_version, run_key, categories=None, force=N
                      "config_version": config_version, "created_at": datetime.now(timezone.utc).isoformat()}
             if x in survivors:
                 v = validator.evaluate(spec, n_trials=n_trials)
+                if cat == "hybrid":
+                    lessons.append(lesson_record(run_key, window, spec, x, v))
+                oo = v.get("out_of_sample") or {}
+                deep.note(journal, "verdict", f"{spec['id']}: {'VALIDATED - awaiting your approval' if v['status'] == 'validated' else 'rejected'} "
+                          f"(in-sample {x['is_trades']} trades {x['is_exp']:+.3f}R; out-of-sample {oo.get('total_trades')} trades "
+                          f"{oo.get('expectancy_r')}R, PF {oo.get('profit_factor')})" + ("" if v["status"] == "validated" else
+                          f". Why: {'; '.join(v['reasons'][:3])}"))
                 status = v["status"]
                 entry.update(stage="validated" if status == "validated" else "rejected_validation", reasons=v["reasons"],
                              oos=_lite(v.get("out_of_sample")))
@@ -196,14 +212,99 @@ def run_research(backend, cfg, config_version, run_key, categories=None, force=N
             (results["validated"] if v["status"] == "validated" else results["rejected"]).append(
                 {"id": spec["id"], "category": spec["category"], "out_of_sample": _lite(v.get("out_of_sample")), "reasons": v["reasons"]})
     run["llm"] = llm or {"note": "No LLM configured (ANTHROPIC_API_KEY unset); deterministic research only."}
+    run["journal"] = journal
     run["summary_text"] = narrative.deterministic_summary(run)
     prog.stage("persisting", experiments_completed=results["experiments"], strategies_generated=len(strategies),
                strategies_validated=len(results["validated"]), strategies_rejected=len(results["rejected"]))
     persist(backend, run_key, run, strategies, experiments, cfg)
+    if lessons:
+        save_lessons(backend, lessons)
     run["duration_s"] = round(time.time() - t0, 1)
     backend.workflow_update(run_key, stage="complete", status="completed", progress_pct=100.0,
                             updated_at=datetime.now(timezone.utc).isoformat())
     return run
+
+
+def deep_candidates(feats, cut, cfg, journal):
+    out = []
+    deep.note(journal, "plan", "Top-down research: for each instrument, find when the higher-timeframe and day context "
+              f"gives a directional bias (entry timeframe {cfg['research']['execution_timeframe']}, context from "
+              f"{', '.join(t for t in cfg['timeframes'] if t != cfg['research']['execution_timeframe'])}), then test several "
+              "entry models inside that bias. In-sample data only until final validation.")
+    for sym, f in feats.items():
+        fis = f[f.index < cut]
+        if len(fis) < 2000:
+            deep.note(journal, "skip", f"{sym}: only {len(fis)} in-sample bars, not enough to mine contexts.")
+            continue
+        ok = session_mask(fis.index, cfg["sessions"], cfg["session_times"]).to_numpy()
+        x = cfg["execution"]
+        unit = fis["d1_atr"] if "d1_atr" in fis else fis["atr"]  # same unit as deep.mine_contexts
+        cost_atr = (x["spread_points"][sym] + 2 * x["slippage_points"][sym]) / float(np.nanmedian(unit.to_numpy(float)))
+        ctx = deep.mine_contexts(fis, ok, cost_atr, journal, sym)
+        out += deep.candidates(cfg, sym, ctx)
+    return out
+
+
+def deep_refine(rows, survivors, screen, select, feats, cut, journal, rounds=2):
+    """Learn from in-sample losses of screened candidates; refined versions compete with their originals."""
+    pool, replaced = list(survivors), set()
+    for _ in range(rounds):
+        refined = []
+        for x in pool:
+            sym = x["spec"]["instruments"][0]
+            new = deep.loss_review(x["spec"], x["is_tr"], feats[sym][feats[sym].index < cut], journal)
+            if new is not None:
+                refined.append(new)
+        if not refined:
+            break
+        new_rows, _, _ = screen(refined, "hybrid")
+        by_parent = {}
+        for r in new_rows:
+            parent = next((p for p in pool if p["spec"]["id"] == r["spec"].get("deep", {}).get("parent")), None)
+            if parent and r["is_exp"] is not None and parent["is_exp"] is not None:
+                better = r["is_exp"] > parent["is_exp"] and r["is_trades"] >= 0.5 * parent["is_trades"]
+                deep.note(journal, "loss_review_result", f"{r['spec']['id']}: in-sample {r['is_trades']} trades {r['is_exp']:+.3f}R vs "
+                          f"{parent['is_trades']} trades {parent['is_exp']:+.3f}R before the filter -> "
+                          f"{'keep the refinement' if better else 'filter did not help, keep the original'}.")
+                if better:
+                    by_parent[parent["spec"]["id"]] = r
+                    replaced.add(parent["spec"]["id"])
+        rows = rows + new_rows
+        pool = list(by_parent.values())
+        if not pool:
+            break
+    # a parent whose refinement helped is replaced by it; everything competes under the same screen rule
+    return rows, select([r for r in rows if r["spec"]["id"] not in replaced])
+
+
+def note_screen(journal, cat, cands, rows, survivors):
+    best = max(rows, key=lambda r: (r["is_exp"] if r["is_exp"] is not None else -9), default=None)
+    deep.note(journal, "screen", f"{cat}: {len(cands)} candidates generated, {len(rows)} back-tested in-sample, "
+              f"{len(survivors)} passed the in-sample screen (enough trades and positive expectancy after costs)."
+              + (f" Best in-sample: {best['spec']['id']} {best['is_trades']} trades {best['is_exp']:+.3f}R." if best and best["is_exp"] is not None else ""))
+
+
+LESSONS_KEY = "research/lessons.json"
+
+
+def load_lessons(backend) -> list:
+    try:
+        raw = backend.get_object(LESSONS_KEY)
+        return json.loads(raw) if raw else []
+    except Exception:
+        return []
+
+
+def save_lessons(backend, new: list, keep: int = 2000):
+    backend.put_object(LESSONS_KEY, json.dumps((load_lessons(backend) + new)[-keep:], default=str).encode(), "application/json")
+
+
+def lesson_record(run_key, window, spec, row, v):
+    d = spec.get("deep", {})
+    return {"run_key": run_key, "data_window": window, "strategy_id": spec["id"], "instrument": spec["instruments"][0],
+            "context": d.get("context", {}).get("describe"), "entry_model": d.get("entry_model"), "refinements": d.get("refinements", []),
+            "is_trades": row["is_trades"], "is_expectancy_r": row["is_exp"], "oos": _lite(v.get("out_of_sample")),
+            "status": v["status"], "reasons": v.get("reasons", [])}
 
 
 def _lite(m):
@@ -281,6 +382,9 @@ def research_markdown(run) -> str:
     out += ["", f"## Independent pattern mining", "", f"Tested {mp.get('tested_single')} single conditions and "
             f"{mp.get('tested_pairs')} pairs; significant after BH-FDR: {len(mp.get('significant_single') or [])} singles, "
             f"{len(mp.get('significant_pairs') or [])} pairs."]
+    if run.get("journal"):
+        out += ["", "## Research journal", "", "_What the research engine looked at, the evidence it found and what it decided, in order._", ""]
+        out += [f"- **{j['stage']}**: {j['text']}" for j in run["journal"]]
     llm = run.get("llm") or {}
     if llm.get("interpretation"):
         out += ["", f"## AI analyst review ({llm.get('model')})", "", llm["interpretation"], "", "Next experiments:", ""]

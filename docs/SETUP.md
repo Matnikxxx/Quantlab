@@ -111,6 +111,16 @@ Data sources:
   affect intraday research. Because there is no data outside US hours, research and paper trading default to the
   New York session; London-session and Asian/London-range features are mostly empty. One month of one instrument
   costs 2 requests, so 3 years of 3 instruments is about 220 requests (about 30 minutes at the free rate).
+  EURUSD, GBPUSD and XAUUSD are the spot pairs EUR/USD, GBP/USD and XAU/USD: 24 hours a day, 5 days a week, no
+  volume, not scaled. They cost about 7 requests per month each (about 31,000 bars), so 4 years of the three pairs
+  is about 1,000 requests: more than one day's 800-request quota. The collector stops cleanly when the daily
+  quota runs out and the next run (the daily schedule, or a manual run after 00:00 UTC) continues.
+- **High-impact news ("red folder")**: the research engine marks news days and a window from 15 minutes before to
+  30 minutes after each release, and every deep-research candidate skips entries inside it. Non-Farm Payrolls use a
+  first-Friday rule (approximate). FOMC and CPI dates are NOT built in: the official calendars (federalreserve.gov,
+  bls.gov) could not be reached from the build environment and dates are not invented. Add official dates to
+  `shared/news_calendar.csv` (`date,time_ny,event`, e.g. `2026-12-16,14:00,FOMC`) and commit; the next run uses them.
+  A date-independent `release_window` feature (08:30, 10:00 and 14:00 New York) is always available.
 - **Dukascopy public datafeed** (`data.provider = "dukascopy"`). Public CFD candles, but it answered HTTP 429 to
   every automated request tested, from this build container and from GitHub's runners. Kept for reference only.
 - **Your own CSV export** (e.g. from your platform's history centre). Import it locally with the engine
@@ -188,7 +198,7 @@ developers.cloudflare.com/r2/pricing, docs.github.com/billing (Actions), anthrop
 | Browser console shows a CORS error | Add the dashboard origin to `DASHBOARD_ORIGIN` and redeploy. |
 | *GitHub dispatch failed: HTTP 401/403/404* | `GITHUB_TOKEN` secret missing, expired, not scoped to this repository, or lacks Actions: Read and write; or `GITHUB_OWNER/REPO` wrong. |
 | A run stays *dispatched* | The Worker reconciles status when you open Workflow Monitor; check the GitHub link. |
-| Data collection errors with a Twelve Data rate limit | The free plan allows 8 requests/minute and 800/day; the collector waits and retries. If the daily quota is used up, re-run the next day; completed months are kept. |
+| Data collection errors with a Twelve Data rate limit | The free plan allows 8 requests/minute and 800/day; the collector waits and retries per minute, and stops at once when the daily quota is used up ("run out of API credits for the day"). Re-run after 00:00 UTC; completed months are kept. |
 | `TWELVEDATA_API_KEY is not set` | Add the GitHub secret (section 4). |
 | Research finds 0 validated strategies | That is a valid result: no candidate passed the gates. Read the rejection reasons in the report. Do not loosen gates to get a green result. |
 | Paper pass reports `data_stale` | The data source did not return fresh candles (market closed, holiday, or provider outage). No trades are opened on stale data. |

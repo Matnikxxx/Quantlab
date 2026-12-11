@@ -4,7 +4,7 @@
 # The Worker already validated them; the engine validates them again.
 set -euo pipefail
 cmd="$1"; args=()
-for name in request_id instruments timeframes sessions research_type risk_pct capital history_start force_fresh \
+for name in request_id instruments timeframes sessions research_type risk_pct capital history_start force_fresh execution_tf \
             start end max_days strategies strategy instrument date session display_tf kind sizing; do
   var="IN_${name^^}"; val="${!var:-}"
   [ -n "$val" ] || continue
