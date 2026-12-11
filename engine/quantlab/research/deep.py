@@ -220,7 +220,9 @@ def mine_contexts(f_is: pd.DataFrame, session_ok: np.ndarray, cost_atr: float, j
          f"moves had random signs (where no real pattern can exist), the strongest fake pattern reached |t|={thresh:.2f}; "
          f"{len(sig)} real contexts beat that, {len(good)} of them also held in both halves of the in-sample period, "
          f"on >= {min_days} days, and moved more than 2x the trading cost ({cost_atr:.3f} daily ATR). "
-         f"Keeping {len(out)} distinct contexts.",
+         f"Keeping {len(out)} distinct contexts."
+         + (f" Strongest real pattern: {' AND '.join(describe_condition(cat[i]) for i in best['idx'])} over the next "
+            f"{best['h'] * bar_minutes} min, |t|={abs(best['t']):.2f}." if (best := max(tested, key=lambda r: abs(r['t']), default=None)) else ""),
          tested=len(tested), null_t=round(thresh, 2), beat_null=len(sig), kept=len(out))
     for o in out:
         note(journal, "bias", f"{symbol}: bias {'LONG' if o['direction'] > 0 else 'SHORT'} when {o['describe']} "
