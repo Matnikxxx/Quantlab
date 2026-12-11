@@ -4,8 +4,10 @@
 // scales a headline ROI. Historical simulation only, not actual or guaranteed performance.
 export const HARD_MAX_RISK_PCT = 1.0;
 export const PRESETS = [100, 500, 1000, 5000];
-// all supported index CFDs share these contract defaults (engine/quantlab/instruments.py)
-const INST = { point_value: 1, min_size: 0.01, size_step: 0.01 };
+// contract point values (engine/quantlab/instruments.py); all use min size / step 0.01
+const POINT_VALUE = { NAS100: 1, US30: 1, US500: 1, EURUSD: 100000, GBPUSD: 100000, XAUUSD: 100 };
+const STEP = 0.01;
+const pointValue = (sym) => { if (!(sym in POINT_VALUE)) throw new Error(`unsupported instrument ${sym}`); return POINT_VALUE[sym]; };
 const r4 = (x) => Math.round(x * 1e4) / 1e4;
 const ms = (s) => { const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s + "Z"); return d.getTime(); };
 
@@ -40,11 +42,11 @@ export function simulate(trades, startingCapital, riskPct, sizing = "compounding
     if (kind === 1) {
       const base = sizing === "compounding" ? bal : startingCapital;
       const perUnitRisk = t.risk_amount / t.size;
-      let units = Math.floor((base * riskPct / 100) / perUnitRisk / INST.size_step + 1e-9) * INST.size_step;
-      const mpu = t.entry_price * INST.point_value / leverage;
+      let units = Math.floor((base * riskPct / 100) / perUnitRisk / STEP + 1e-9) * STEP;
+      const mpu = t.entry_price * pointValue(t.instrument) / leverage;
       const free = bal - sumMargin();
-      units = Math.min(units, Math.floor(Math.max(free, 0) / mpu / INST.size_step + 1e-9) * INST.size_step);
-      if (units < INST.min_size) { skipped.push({ id: t.id, reason: "below minimum size or insufficient margin" }); continue; }
+      units = Math.min(units, Math.floor(Math.max(free, 0) / mpu / STEP + 1e-9) * STEP);
+      if (units < STEP) { skipped.push({ id: t.id, reason: "below minimum size or insufficient margin" }); continue; }
       openUnits.set(ref, units); openMargin.set(ref, units * mpu);
       util.push(bal > 0 ? sumMargin() / bal : 0);
     } else {

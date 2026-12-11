@@ -1,7 +1,7 @@
 import pytest
 
 from conftest import make_spec
-from quantlab.config import ConfigError, apply_overrides, validate
+from quantlab.config import DEFAULTS, ConfigError, apply_overrides, validate
 from quantlab.strategy.spec import SpecError, spec_hash, validate_spec
 
 
@@ -11,7 +11,7 @@ def test_defaults_valid():
 
 
 @pytest.mark.parametrize("bad", [
-    {"capital": {"risk_per_trade_pct": 1.01}}, {"capital": {"risk_per_trade_pct": 5}}, {"instruments": ["EURUSD"]},
+    {"capital": {"risk_per_trade_pct": 1.01}}, {"capital": {"risk_per_trade_pct": 5}}, {"instruments": ["BTCUSD"]},
     {"timeframes": []}, {"session_times": {"london": {"tz": "Mars/Base", "start": "08:00", "end": "16:30"}}},
     {"trading": {"monitoring_interval_min": 1}}, {"research_type": "magic"}, {"capital": {"max_positions": 0}}])
 def test_invalid_config_rejected(bad):
@@ -22,7 +22,7 @@ def test_invalid_config_rejected(bad):
 def test_overrides_do_not_mutate_saved():
     saved = validate({})
     run = apply_overrides(saved, {"instruments": ["US30"], "capital": {"risk_per_trade_pct": 0.5}})
-    assert run["instruments"] == ["US30"] and saved["instruments"] == ["NAS100", "US30", "US500"]
+    assert run["instruments"] == ["US30"] and saved["instruments"] == DEFAULTS["instruments"]
     with pytest.raises(ConfigError):
         apply_overrides(saved, {"capital": {"risk_per_trade_pct": 2}})
 

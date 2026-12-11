@@ -195,9 +195,14 @@ class TwelveDataProvider:
     name = "twelvedata"
     volume_type = "actual"
     price_side = "last"
-    session_hours = "rth"  # regular US hours only on the free plan
+    session_hours = "rth"  # index ETF proxies: regular US hours only on the free plan
     BASE = "https://api.twelvedata.com"
-    PROXY = {"NAS100": ("QQQ", 41.0), "US30": ("DIA", 100.0), "US500": ("SPY", 10.0)}
+    # (Twelve Data symbol, price scale). Index CFDs use ETF proxies; FX and gold are the spot pairs (24h/5d).
+    PROXY = {"NAS100": ("QQQ", 41.0), "US30": ("DIA", 100.0), "US500": ("SPY", 10.0),
+             "EURUSD": ("EUR/USD", 1.0), "GBPUSD": ("GBP/USD", 1.0), "XAUUSD": ("XAU/USD", 1.0)}
+
+    def hours_for(self, symbol: str) -> str:
+        return "rth" if self.PROXY[symbol][1] != 1.0 else "24h"
     PAGE = 5000  # max bars per request
 
     def __init__(self, api_key: str | None = None, session: requests.Session | None = None, min_interval: float = 7.6,
@@ -231,6 +236,10 @@ class TwelveDataProvider:
                 code, msg = d.get("code"), str(d.get("message", ""))[:200]
                 if code == 400 and "No data is available" in msg:
                     return []
+                if code == 429 and "for the day" in msg:
+                    self.stats.rate_limited += 1
+                    err = RateLimited(f"Twelve Data daily credits exhausted: {msg}")
+                    break  # resets at 00:00 UTC; the next collection run resumes
                 if code == 429:
                     self.stats.rate_limited += 1
                     err = RateLimited(f"Twelve Data rate limit: {msg}")
@@ -263,13 +272,16 @@ class TwelveDataProvider:
             return pd.DataFrame(columns=COLUMNS, index=pd.DatetimeIndex([], tz="UTC", name="ts"))
         df = pd.DataFrame(rows)
         df.index = pd.DatetimeIndex(pd.to_datetime(df.pop("datetime")).dt.tz_localize("UTC"), name="ts")
+        if "volume" not in df:
+            df["volume"] = 0.0  # FX/metals: Twelve Data returns no volume
         df = df[COLUMNS].astype(float)
         df[["open", "high", "low", "close"]] *= k
         df = df[~df.index.duplicated(keep="last")].sort_index()
         return df[(df.index >= pd.Timestamp(start)) & (df.index < pd.Timestamp(end))]
 
     def fetch_day(self, symbol: str, d: date) -> pd.DataFrame:
-        # one request per month (~8,200 bars, 2 pages) instead of one per day: the free plan allows 800/day
+        # one series per month (~8,200 bars / 2 pages for ETFs, ~31,000 / 7 pages for 24h FX) instead of one per day:
+        # the free plan allows 800 requests/day
         key = (symbol, d.year, d.month)
         if key not in self._months:
             ms = datetime(d.year, d.month, 1, tzinfo=timezone.utc)

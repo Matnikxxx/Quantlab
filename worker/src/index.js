@@ -13,7 +13,7 @@ const WORKFLOWS = {
   report: { file: "reports.yml", inputs: ["kind", "strategies", "start", "end", "sizing", "risk_pct", "capital"] },
 };
 const INPUT_RULES = {
-  instruments: /^(NAS100|US30|US500)(,(NAS100|US30|US500)){0,2}$/,
+  instruments: /^(NAS100|US30|US500|EURUSD|GBPUSD|XAUUSD)(,(NAS100|US30|US500|EURUSD|GBPUSD|XAUUSD)){0,5}$/,
   timeframes: /^(1m|5m|15m|30m|1h|4h|1d)(,(1m|5m|15m|30m|1h|4h|1d)){0,6}$/,
   sessions: /^(london|newyork|both|london,newyork)$/,
   research_type: /^(ict|independent|hybrid|all)$/,
@@ -21,7 +21,7 @@ const INPUT_RULES = {
   force_fresh: /^(true|false)$/, max_days: /^\d{1,4}$/, capital: /^\d{2,8}(\.\d{1,2})?$/,
   risk_pct: /^(0(\.\d{1,2})?|1(\.0{1,2})?)$/,           // hard cap: <= 1%
   strategies: /^(approved|[a-z0-9][a-z0-9\-_.@]{2,99}(,[a-z0-9][a-z0-9\-_.@]{2,99}){0,19})$/,
-  strategy: /^[a-z0-9][a-z0-9\-_.@]{2,99}$/, instrument: /^(NAS100|US30|US500)$/, session: /^(london|newyork|both)$/,
+  strategy: /^[a-z0-9][a-z0-9\-_.@]{2,99}$/, instrument: /^(NAS100|US30|US500|EURUSD|GBPUSD|XAUUSD)$/, session: /^(london|newyork|both)$/,
   display_tf: /^(1m|5m|15m|30m|1h)$/, kind: /^(all|trades|strategies|compare|simulation)$/, sizing: /^(fixed|compounding)$/,
 };
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);

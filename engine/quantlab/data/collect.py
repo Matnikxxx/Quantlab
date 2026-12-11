@@ -69,7 +69,7 @@ def collect(backend, symbols, start: date, end: date | None = None, provider=Non
                 month_over = (y, m) < (today.year, today.month)
                 all_days = sorted(done | set(fetched))
                 complete = (not failed) and month_over and all(d.isoformat() in all_days for d in days)
-                store.save_month(sym, y, m, clean, complete, q.to_dict(), provider_volume_type(provider), all_days)
+                store.save_month(sym, y, m, clean, complete, q.to_dict(), provider_volume_type(provider, sym), all_days)
                 srep["months_updated"].append({"month": key, "rows": len(clean), "complete": complete,
                                                "quality": {k: v for k, v in q.to_dict().items() if k != "gaps"}})
             if failed or (budget is not None and budget <= 0):
@@ -81,7 +81,9 @@ def collect(backend, symbols, start: date, end: date | None = None, provider=Non
     return report
 
 
-def provider_volume_type(p):
+def provider_volume_type(p, symbol=None):
+    if symbol and getattr(p, "hours_for", None) and p.hours_for(symbol) == "24h":
+        return "unavailable"  # Twelve Data FX/metals carry no volume
     return getattr(p, "volume_type", "tick")
 
 

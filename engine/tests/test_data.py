@@ -244,3 +244,37 @@ def test_rth_gaps_expected_and_freshness():
     assert not is_fresh(open_ - pd.Timedelta("2h"), open_, 30, rth_only=True)
     assert is_fresh(open_ - pd.Timedelta("10min"), open_, 30, rth_only=True)
     assert is_fresh(open_ - pd.Timedelta("20h"), pd.Timestamp("2024-06-04 03:00", tz="UTC"), 30, rth_only=True)  # closed
+
+
+def test_twelvedata_fx_has_no_volume_and_is_24h():
+    from quantlab.data.collect import provider_volume_type
+    from quantlab.data.providers import TwelveDataProvider
+
+    class FX:
+        calls = []
+
+        def get(self, url, params, timeout, headers):
+            self.calls.append(params)
+            idx = pd.date_range(pd.Timestamp(params["start_date"], tz="UTC"), pd.Timestamp(params["end_date"], tz="UTC")
+                                - pd.Timedelta("1min"), freq="1min")
+            return _Resp({"values": [{"datetime": t.strftime("%Y-%m-%d %H:%M:%S"), "open": "1.08", "high": "1.0802",
+                                      "low": "1.0799", "close": "1.0801"} for t in idx]})
+    sess = FX()
+    p = TwelveDataProvider("k", session=sess, sleep=lambda s: None)
+    df = p.fetch_range("EURUSD", date(2024, 6, 3), date(2024, 6, 3))
+    assert len(df) == 1440 and (df["volume"] == 0).all() and df["close"].iloc[0] == 1.0801  # not scaled
+    assert sess.calls[0]["symbol"] == "EUR/USD"
+    assert p.hours_for("EURUSD") == "24h" and p.hours_for("NAS100") == "rth"
+    assert provider_volume_type(p, "XAUUSD") == "unavailable" and provider_volume_type(p, "US30") == "actual"
+    _, q = validate_candles(df, "EURUSD", now=pd.Timestamp("2024-06-10", tz="UTC"))
+    assert q.rows_out == 1440 and q.out_of_sane_range == 0
+
+
+def test_twelvedata_daily_credit_exhaustion_stops_without_retry():
+    from quantlab.data.providers import RateLimited, TwelveDataProvider
+    sess = _TDSession(page=10, fail_first_with={"code": 429, "status": "error",
+                                                 "message": "You have run out of API credits for the day."})
+    slept = []
+    with pytest.raises(RateLimited):
+        TwelveDataProvider("k", session=sess, sleep=slept.append).fetch_range("US30", date(2024, 6, 3), date(2024, 6, 3))
+    assert len(sess.calls) == 1 and 61.0 not in slept

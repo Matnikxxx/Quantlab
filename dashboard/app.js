@@ -118,7 +118,7 @@ async function dispatchUI(type, inputs) {
   } catch (e) { toast(`${type} not started: ${e.message}`, true); }
 }
 const formData = (form) => Object.fromEntries([...new FormData(form)].filter(([, v]) => v !== ""));
-const INST = ["NAS100", "US30", "US500"];
+const INST = ["NAS100", "US30", "US500", "EURUSD", "GBPUSD", "XAUUSD"];
 const sel = (name, opts, v) => `<select name="${name}">${opts.map((o) => `<option ${o === v ? "selected" : ""}>${o}</option>`).join("")}</select>`;
 
 // ------------------------------------------------------------------ pages
@@ -146,7 +146,7 @@ const pages = {
     const cats = { ict: "ICT concept research", independent: "Independent AI discovery", hybrid: "Hybrid (ICT + AI filters)" };
     view.innerHTML = `<h1>AI Research Lab</h1><p class="muted">Research runs on GitHub Actions. Candidates are generated, screened in-sample, then validated out-of-sample, walk-forward, across regimes, with cost stress and multiple-testing correction. Nothing is approved automatically.</p>
       <div class="panel"><form id="rf" class="row">
-        <label>Instruments<input name="instruments" value="NAS100,US30,US500"></label>
+        <label>Instruments<input name="instruments" value="NAS100,US30,US500,EURUSD,GBPUSD,XAUUSD"></label>
         <label>Research type${sel("research_type", ["all", "ict", "independent", "hybrid"], "all")}</label>
         <label>Timeframes<input name="timeframes" placeholder="config default"></label>
         <label>Sessions${sel("sessions", ["", "london", "newyork", "london,newyork"], "")}</label>
@@ -325,7 +325,7 @@ const pages = {
   async workflows() {
     const r = await api("/api/workflows?limit=100");
     view.innerHTML = `<h1>Workflow Monitor</h1><p class="muted">Status is reconciled with the GitHub Actions API on each refresh. Logs live on GitHub.</p>
-      <div class="panel"><h3>Data collection</h3><form id="cf" class="row"><label>Instruments<input name="instruments" value="NAS100,US30,US500"></label>
+      <div class="panel"><h3>Data collection</h3><form id="cf" class="row"><label>Instruments<input name="instruments" value="NAS100,US30,US500,EURUSD,GBPUSD,XAUUSD"></label>
         <label>Start<input name="start" type="date"></label><label>End<input name="end" type="date"></label><label>Max days<input name="max_days" type="number" min="1" max="9999"></label><button class="primary">Collect data</button></form>
         <h3>Backtest</h3><form id="bf" class="row"><label>Strategies<input name="strategies" value="approved"></label><label>Instruments<input name="instruments"></label>
         <label>Risk % (≤1)<input name="risk_pct" type="number" step="0.01" min="0.01" max="1"></label><label>Capital<input name="capital" type="number" min="10"></label><button class="primary">Backtest</button></form>

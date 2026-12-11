@@ -80,7 +80,7 @@ def run_paper(backend, cfg, config_version, run_key, provider=None, now=None, m1
     report["data"] = {s: {"last_bar": q["last"], "stale_minutes": q["stale_minutes"], "rows": q["rows_out"]} for s, q in quality.items()}
     max_stale = max(30, 2 * cfg["trading"]["monitoring_interval_min"])
     stale = [s for s in symbols if s not in clean or clean[s].empty or not is_fresh(clean[s].index[-1], now, max_stale,
-                                                                                                rth_only=getattr(provider, "session_hours", "") == "rth")]
+                                                                                                rth_only=_rth(provider, s))]
     if stale:
         report.update(status="data_stale", detail=f"Latest data too old or missing for {stale}; no simulated decisions were "
                       "made this run (provider outage or delayed feed).")
@@ -123,3 +123,10 @@ def run_paper(backend, cfg, config_version, run_key, provider=None, now=None, m1
                   open_positions=len(sim.positions), balance=round(sim.balance, 4), equity=round(sim.balance + unreal, 4),
                   strategies=[s["id"] for s in specs], winding_down=not cfg["trading"]["paper_enabled"])
     return report
+
+
+def _rth(provider, symbol) -> bool:
+    """Regular-US-hours-only data (ETF proxies) is closed outside 09:30-16:00 New York."""
+    if hasattr(provider, "hours_for"):
+        return provider.hours_for(symbol) == "rth"
+    return getattr(provider, "session_hours", "") == "rth"

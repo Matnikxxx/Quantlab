@@ -7,7 +7,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-_START = {"NAS100": 18000.0, "US30": 39000.0, "US500": 5200.0}
+_START = {"NAS100": 18000.0, "US30": 39000.0, "US500": 5200.0, "EURUSD": 1.08, "GBPUSD": 1.27, "XAUUSD": 2300.0}
 
 
 def synthetic_m1(symbol: str = "NAS100", days: int = 10, seed: int = 0, start: str = "2024-03-04",
@@ -29,7 +29,8 @@ def synthetic_m1(symbol: str = "NAS100", days: int = 10, seed: int = 0, start: s
     l = np.minimum(o, c) - spread * rng.random(n)
     df = pd.DataFrame({"open": o, "high": h, "low": l, "close": c,
                        "volume": rng.integers(20, 400, n).astype(float)}, index=pd.DatetimeIndex(idx, name="ts"))
-    df = df.round(2)
+    from . import instruments
+    df = df.round(instruments.get(symbol).decimals)
     df["high"] = df[["open", "high", "close"]].max(axis=1)
     df["low"] = df[["open", "low", "close"]].min(axis=1)
     df.attrs["synthetic"] = True

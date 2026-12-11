@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       request_id: { description: "set by the dashboard", required: false, type: string }
-      instruments: { description: "e.g. NAS100,US30,US500", required: false, type: string }
+      instruments: { description: "e.g. NAS100,US30,US500,EURUSD,GBPUSD,XAUUSD", required: false, type: string }
       start: { description: "YYYY-MM-DD", required: false, type: string }
       end: { description: "YYYY-MM-DD", required: false, type: string }
       max_days: { description: "max days to fetch this run", required: false, type: string }
