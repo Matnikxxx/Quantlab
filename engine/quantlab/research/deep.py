@@ -5,7 +5,7 @@ How it works, per instrument, on IN-SAMPLE data only:
 1. Bias mining. A catalogue of context conditions (higher-timeframe bias, location vs the midnight
    open / previous day / Asian range, how much of the average daily range is spent, contraction or
    expansion day, weekday, kill zones, scheduled-news days, volatility regime ...) is searched for
-   conjunctions of up to three conditions that predict the direction of the next HORIZON bars.
+   conjunctions of up to three conditions that predict the direction of the next 1h, 2h or 6h.
    Statistics use ONE observation per day (the first bar the context appears), so days are independent and no future information leaks in. Beam search: all singles -> best singles paired -> best pairs extended to triples. Every tested
    conjunction counts toward Benjamini-Hochberg FDR control. A context is kept only if it is
    significant after FDR, holds the same sign in both halves of the in-sample period, appears on
@@ -39,6 +39,7 @@ from ..strategy.spec import _cond_mask, describe_condition, validate_spec
 from .validation import benjamini_hochberg
 
 HORIZON = 24
+HORIZONS_MIN = (60, 120, 360)  # bias horizons searched: next 1h, 2h, 6h
 CONTEXT_DISCRETE = ["td_bias", "td_with_bias", "above_midnight_open", "day_open_dir", "took_pdh_today", "took_pdl_today",
                     "took_asia_high_today", "took_asia_low_today", "news_day", "release_window", "dow", "kz_london",
                     "kz_ny_am", "kz_london_close", "premium", "discount", "ms_trend", "h1_ms_trend", "h4_ms_trend",
@@ -110,17 +111,18 @@ def _catalogue(f: pd.DataFrame, ok: np.ndarray, min_n: int) -> list[dict]:
 
 
 def mine_contexts(f_is: pd.DataFrame, session_ok: np.ndarray, cost_atr: float, journal: list, symbol: str,
-                  horizon: int = HORIZON, beam: int = 25, keep: int = 10, min_days: int = 40, n_null: int = 20,
-                  seed: int = 0) -> list[dict]:
+                  bar_minutes: int = 5, horizons_min=HORIZONS_MIN, beam: int = 25, keep: int = 10, min_days: int = 40,
+                  n_null: int = 20, seed: int = 0) -> list[dict]:
     """Directional contexts (conjunctions of <= 3 conditions) that beat a family-wise shuffled null and pass
-    stability and cost checks."""
+    stability and cost checks. Searched separately for each horizon (e.g. next 1h, 2h, 6h); the null covers all."""
     # forward move in units of the DAILY ATR: stable through the day, so quiet-session bars do not inflate moves
     unit = f_is["d1_atr"] if "d1_atr" in f_is else f_is["atr"]
-    fwd = ((f_is["close"].shift(-horizon) - f_is["close"]) / unit).to_numpy(float)
-    ok = session_ok & ~np.isnan(fwd)
+    hs = sorted({max(2, m // bar_minutes) for m in horizons_min})
+    fwds = {h: ((f_is["close"].shift(-h) - f_is["close"]) / unit).to_numpy(float) for h in hs}
+    ok = session_ok & ~np.isnan(fwds[hs[0]])
     days = pd.factorize(trading_day_key(f_is.index).normalize())[0]
     half = f_is.index < f_is.index[ok][len(f_is.index[ok]) // 2] if ok.any() else np.zeros(len(f_is), bool)
-    min_n = max(200, 20 * horizon)
+    min_n = 200
     cat = _catalogue(f_is, ok, min_n)
     masks = {i: _cond_mask(f_is, c) & ok for i, c in enumerate(cat)}
     masks = {i: m for i, m in masks.items() if m.sum() >= min_n}
@@ -132,8 +134,11 @@ def mine_contexts(f_is: pd.DataFrame, session_ok: np.ndarray, cost_atr: float, j
         i = np.flatnonzero(m)
         return i[np.r_[True, days[i][1:] != days[i][:-1]]] if len(i) else i
 
-    def search(fv):
-        """Beam search over conjunctions; returns every tested context with its statistics."""
+    def search(fvs):
+        return [r for h in hs for r in search_h(fvs[h], h)]
+
+    def search_h(fv, h):
+        """Beam search over conjunctions for one horizon; returns every tested context with its statistics."""
         base = float(np.nanmean(fv[ok]))
         tested = []
 
@@ -152,7 +157,7 @@ def mine_contexts(f_is: pd.DataFrame, session_ok: np.ndarray, cost_atr: float, j
             sd = y.std(ddof=1)
             t = y.mean() / (sd / math.sqrt(nd)) if sd > 0 else 0.0
             h1, h2 = y[half[fi]], y[~half[fi]]
-            r = {"idx": key, "n": n, "days": int(nd), "mean": float(y.mean()) if nd else 0.0, "t": float(t), "p": _p(t),
+            r = {"idx": key, "h": h, "n": n, "days": int(nd), "mean": float(y.mean()) if nd else 0.0, "t": float(t), "p": _p(t),
                  "stable": bool(len(h1) > 10 and len(h2) > 10 and np.sign(h1.mean()) == np.sign(h2.mean()) == np.sign(y.mean())),
                  "up_rate": float((y > 0).mean()) if nd else 0.0}
             tested.append(r)
@@ -174,7 +179,7 @@ def mine_contexts(f_is: pd.DataFrame, session_ok: np.ndarray, cost_atr: float, j
                     stat(key)
         return tested
 
-    tested = search(fwd)
+    tested = search(fwds)
     adj = benjamini_hochberg([r["p"] for r in tested])
     for r, a in zip(tested, adj):
         r["p_bh"] = a
@@ -183,11 +188,11 @@ def mine_contexts(f_is: pd.DataFrame, session_ok: np.ndarray, cost_atr: float, j
     # while keeping each day's volatility and within-day dependence. A context must beat the strongest result found
     # in every flipped run.
     rng = np.random.default_rng(seed)
-    base = float(np.nanmean(fwd[ok]))
+    bases = {h: float(np.nanmean(fwds[h][ok])) for h in hs}
     null_max = []
     for _ in range(n_null):
-        flips = rng.choice([-1.0, 1.0], size=days.max() + 1)
-        nt = search(base + (fwd - base) * flips[days])
+        flips = rng.choice([-1.0, 1.0], size=days.max() + 1)[days]
+        nt = search({h: bases[h] + (fwds[h] - bases[h]) * flips for h in hs})
         null_max.append(max((abs(r["t"]) for r in nt), default=0.0))
     thresh = max(null_max) if null_max else 3.0
     sig = [r for r in tested if abs(r["t"]) > thresh]
@@ -205,13 +210,13 @@ def mine_contexts(f_is: pd.DataFrame, session_ok: np.ndarray, cost_atr: float, j
     out = []
     for r in kept:
         conds = [cat[i] for i in r["idx"]]
-        out.append({"conds": conds, "direction": 1 if r["mean"] > 0 else -1, "n": r["n"], "days": r["days"],
+        out.append({"conds": conds, "direction": 1 if r["mean"] > 0 else -1, "horizon": r["h"], "n": r["n"], "days": r["days"],
                     "mean_atr": round(r["mean"], 4), "t": round(r["t"], 2), "p_bh": float(f"{r['p_bh']:.3g}"),
                     "null_t": round(thresh, 2), "up_rate": round(r["up_rate"], 3),
                     "describe": " AND ".join(describe_condition(c) for c in conds)})
     note(journal, "bias_mining",
          f"{symbol}: tested {len(tested)} context combinations (singles, pairs, triples) for the direction of the next "
-         f"{horizon} bars, using one observation per day. Repeating the same search {n_null} times on data whose daily "
+         f"{', '.join(f'{h * bar_minutes} min' for h in hs)}, using one observation per day. Repeating the same search {n_null} times on data whose daily "
          f"moves had random signs (where no real pattern can exist), the strongest fake pattern reached |t|={thresh:.2f}; "
          f"{len(sig)} real contexts beat that, {len(good)} of them also held in both halves of the in-sample period, "
          f"on >= {min_days} days, and moved more than 2x the trading cost ({cost_atr:.3f} daily ATR). "
@@ -219,7 +224,7 @@ def mine_contexts(f_is: pd.DataFrame, session_ok: np.ndarray, cost_atr: float, j
          tested=len(tested), null_t=round(thresh, 2), beat_null=len(sig), kept=len(out))
     for o in out:
         note(journal, "bias", f"{symbol}: bias {'LONG' if o['direction'] > 0 else 'SHORT'} when {o['describe']} "
-             f"(first appearance each day was followed by {o['mean_atr']:+.3f} ATR over the next {horizon} bars beyond the normal "
+             f"(first appearance each day was followed by {o['mean_atr']:+.3f} ATR over the next {o['horizon'] * bar_minutes} min beyond the normal "
              f"drift, on {o['days']} days, t={o['t']} vs {o['null_t']} needed, moved the right way on "
              f"{(o['up_rate'] if o['direction'] > 0 else 1 - o['up_rate']):.0%} of days).")
     return out
@@ -234,23 +239,24 @@ def candidates(cfg: dict, symbol: str, contexts: list[dict]) -> list[dict]:
     exec_tf, sess = cfg["research"]["execution_timeframe"], cfg["sessions"]
     out = []
     for ctx in contexts:
-        d = ctx["direction"]
+        d, h = ctx["direction"], ctx.get("horizon", HORIZON)
         for model, (desc, make) in ENTRY_MODELS.items():
             conds = [dict(c) for c in ctx["conds"]] + make(d)
             if not any(c["f"] == "news_window" for c in conds):
                 conds.append(dict(NEWS_FILTER))
             for ename, stop, targets, be in EXITS:
                 hyp = (f"Top-down bias on {symbol}: {ctx['describe']} -> {'long' if d > 0 else 'short'} "
-                       f"(in-sample mean {ctx['mean_atr']:+.3f} ATR over {HORIZON} bars, t={ctx['t']}, FDR p={ctx['p_bh']}). "
+                       f"(in-sample: {ctx['mean_atr']:+.3f} daily ATR over the next {h} bars beyond drift, t={ctx['t']} vs "
+                       f"{ctx['null_t']} needed against the sign-flip null). "
                        f"Entry model '{model}': {desc}.")
                 out.append(validate_spec({
                     "id": _sid(symbol, ctx, model, d, ename), "name": f"{symbol} {'long' if d > 0 else 'short'} bias + {model} ({ename})",
                     "category": "hybrid", "version": 1, "direction": "long" if d > 0 else "short", "instruments": [symbol],
                     "execution_tf": exec_tf, "timeframes": sorted(set(cfg["timeframes"]) | {exec_tf}), "sessions": sess,
                     "entry": {"type": "market", "conditions": conds}, "stop": stop, "targets": targets,
-                    "breakeven_after_tp1": be, "max_hold_bars": HORIZON * 2, "invalidation": [],
+                    "breakeven_after_tp1": be, "max_hold_bars": h * 2, "invalidation": [],
                     "market_conditions": ctx["describe"], "position_sizing": "fixed fractional: risk% of balance, 1% hard cap",
-                    "expected_holding": f"up to {HORIZON * 2} x {exec_tf} bars", "required_features": sorted({c['f'] for c in conds}),
+                    "expected_holding": f"up to {h * 2} x {exec_tf} bars", "required_features": sorted({c['f'] for c in conds}),
                     "explanation": f"Bias from higher-timeframe/day context, entry timed by '{model}'.",
                     "hypothesis": hyp, "evidence": "context mined in-sample; strategy pending out-of-sample validation",
                     "weaknesses": "Context thresholds fitted in-sample; entry model is a fixed rule; may be regime-specific.",

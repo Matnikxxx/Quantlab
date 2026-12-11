@@ -229,7 +229,8 @@ def deep_candidates(feats, cut, cfg, journal):
     out = []
     deep.note(journal, "plan", "Top-down research: for each instrument, find when the higher-timeframe and day context "
               f"gives a directional bias (entry timeframe {cfg['research']['execution_timeframe']}, context from "
-              f"{', '.join(t for t in cfg['timeframes'] if t != cfg['research']['execution_timeframe'])}), then test several "
+              f"{', '.join(t for t in cfg['timeframes'] if TF_MINUTES[t] > TF_MINUTES[cfg['research']['execution_timeframe']])}), "
+              "then test several "
               "entry models inside that bias. In-sample data only until final validation.")
     for sym, f in feats.items():
         fis = f[f.index < cut]
@@ -240,7 +241,7 @@ def deep_candidates(feats, cut, cfg, journal):
         x = cfg["execution"]
         unit = fis["d1_atr"] if "d1_atr" in fis else fis["atr"]  # same unit as deep.mine_contexts
         cost_atr = (x["spread_points"][sym] + 2 * x["slippage_points"][sym]) / float(np.nanmedian(unit.to_numpy(float)))
-        ctx = deep.mine_contexts(fis, ok, cost_atr, journal, sym)
+        ctx = deep.mine_contexts(fis, ok, cost_atr, journal, sym, bar_minutes=TF_MINUTES[cfg["research"]["execution_timeframe"]])
         out += deep.candidates(cfg, sym, ctx)
     return out
 
