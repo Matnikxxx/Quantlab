@@ -43,9 +43,15 @@ rejected (190 candidates, 0 validated).
 
 - **Market data.** Dukascopy refused every automated request (HTTP 429), from this container and from GitHub's
   runners, so the default source is now Twelve Data's free plan with ETF proxies (QQQ/DIA/SPY scaled to index
-  levels), regular US hours only. Real 1-minute bars were fetched and validated for November 2026. A full
-  multi-year collection and any research on real data are still to run. Results seen so far come from synthetic
-  test data.
+  levels), regular US hours only.
+- **Real data collected (2026-12-11):** 2023-01-03 to 2026-12-10, 1-minute bars: NAS100/QQQ 384,002,
+  US30/DIA 381,811, US500/SPY 384,089 (missing in-session minutes 0.15%, 1.2%, 0.13%); 39 MB in D1.
+- **First research run on real data (research-real-1, 6.5 min):** 1,149,902 candles; in-sample/out-of-sample split
+  at 2025-10-05. ICT: 180 candidates, none with positive in-sample expectancy after costs; no ICT concept showed
+  significant follow-through (largest |t| = 1.1). Independent: 40 candidates, 1 passed the in-sample screen and failed
+  out-of-sample (167 trades, -0.45R expectancy, PF 0.50). Hybrid: 0 (it filters ICT setups that pass screening).
+  **No strategy validated; nothing can be approved for paper trading yet.** Costs are modelled at CFD-like spreads
+  (e.g. 1.5 NAS100 points), which are wider than the ETFs' own spreads.
 - GitHub `return_run_details` response field names are handled defensively; tested only against a mock.
 - Dispatch from the dashboard through the Worker to GitHub is not yet exercised live (direct dispatch works).
 
