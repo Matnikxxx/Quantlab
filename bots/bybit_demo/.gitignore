@@ -1,0 +1,5 @@
+.env
+state.json
+trades.jsonl
+bot.log
+__pycache__/
