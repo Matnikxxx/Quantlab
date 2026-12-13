@@ -1,0 +1,56 @@
+name: Binance testnet bot (strategy 1, paper only)
+
+on:
+  schedule:
+    - cron: "7 0,4,8,12,16,20 * * *"   # a few minutes after each 4h candle closes (UTC)
+    - cron: "37 0,4,8,12,16,20 * * *"  # second chance if the first run is delayed or skipped
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run (print decisions, place no orders)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: binance-testnet-bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BOT_DATA_DIR: ${{ github.workspace }}/bot-data
+      BINANCE_TESTNET_API_KEY: ${{ secrets.BINANCE_TESTNET_API_KEY }}
+      BINANCE_TESTNET_API_SECRET: ${{ secrets.BINANCE_TESTNET_API_SECRET }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore bot state and logs
+        uses: actions/cache/restore@v4
+        with:
+          path: bot-data
+          key: binance-testnet-bot-${{ github.run_id }}
+          restore-keys: binance-testnet-bot-
+      - name: Run bot
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python3 bots/binance_testnet/bot.py --dry-run
+          elif [ -z "$BINANCE_TESTNET_API_KEY" ] || [ -z "$BINANCE_TESTNET_API_SECRET" ]; then
+            echo "::notice::Testnet keys not set yet (repo secrets BINANCE_TESTNET_API_KEY / _SECRET); skipping."
+          else
+            python3 bots/binance_testnet/bot.py
+          fi
+      - name: Summary
+        if: always()
+        run: |
+          { echo '### Last log lines'; echo '```'; tail -n 30 bot-data/bot.log 2>/dev/null || echo "no log yet"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Save bot state and logs
+        if: always() && env.DRY_RUN != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: bot-data
+          key: binance-testnet-bot-${{ github.run_id }}
