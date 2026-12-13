@@ -106,6 +106,18 @@ def fmt(x, step):
     return f"{math.floor(x / step + 1e-9) * step:.{d}f}"
 
 
+def notify(msg):
+    """Send a Telegram message if TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set. Never breaks the run."""
+    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    if not (token and chat):
+        return
+    try:
+        data = urllib.parse.urlencode({"chat_id": chat, "text": f"[Binance TESTNET bot] {msg}"}).encode()
+        urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", data=data, timeout=15).read()
+    except Exception as e:  # a failed alert must not stop trading decisions
+        print(f"telegram notify failed: {type(e).__name__}")
+
+
 def log(msg):
     line = f"{datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S}Z {msg}"
     print(line)
@@ -125,6 +137,8 @@ def run(dry_run):
         api.check_one_way_mode()
     equity = api.equity() if keyed else 10000.0
     log(f"run start dry_run={dry_run} equity={equity:.2f}")
+    if dry_run:
+        notify(f"dry run OK: connected, equity {equity:.2f} USDT. Trade alerts will look like this.")
     for sym in SYMBOLS:
         s = state.setdefault(sym, {"last_candle": 0, "stop": None})
         closes, candle_ms = api.closes_4h(sym)
@@ -152,6 +166,7 @@ def run(dry_run):
                 if size > 0:
                     api.cancel_all(sym)
                     api.market(sym, "SELL" if a == "close_long" else "BUY", fmt(size, step), True)
+                    notify(f"{sym}: closed {'long' if a == 'close_long' else 'short'} ({fmt(size, step)}) near {c}")
                     size = 0.0
             else:
                 frac = 1.0 if a == "open_long" else 0.5
@@ -160,6 +175,7 @@ def run(dry_run):
                     log(f"{sym}: order {qty} too small (min qty {min_qty}, min notional {min_notional}); not opening")
                     continue
                 api.market(sym, "BUY" if a == "open_long" else "SELL", fmt(qty, step), False)
+                notify(f"{sym}: opened {'long' if a == 'open_long' else 'short'} {fmt(qty, step)} near {c}")
             with open(TRADES_FILE, "a") as f:
                 f.write(json.dumps({"time": datetime.now(timezone.utc).isoformat(), "symbol": sym, "action": a,
                                     "price_ref": c, "stop": new_stop, "indicators": info}) + "\n")
@@ -167,6 +183,7 @@ def run(dry_run):
         if ends_long and new_stop and (new_stop != s["stop"] or "open_long" in acts):
             api.cancel_all(sym)
             api.stop_close_long(sym, fmt(new_stop, tick))
+            notify(f"{sym}: long stop {'set' if 'open_long' in acts else 'raised'} to {fmt(new_stop, tick)}")
         elif not ends_long and pos == "long":
             api.cancel_all(sym)  # long gone: remove its stop
         if pos is None and not acts:
@@ -185,4 +202,5 @@ if __name__ == "__main__":
         raise
     except Exception as e:  # log and exit non-zero so the workflow shows a failure
         log(f"ERROR {type(e).__name__}: {e}")
+        notify(f"ERROR {type(e).__name__}: {str(e)[:300]}")
         sys.exit(1)

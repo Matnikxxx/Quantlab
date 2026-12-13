@@ -76,6 +76,17 @@ class Run(unittest.TestCase):
         self.assertEqual(orders[1]["side"], "BUY")
         self.assertEqual(orders[2]["type"], "STOP_MARKET")
 
+    def test_telegram_alerts_on_trades(self):
+        fake, sent = FakeExchange(), []
+        env = {"TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_CHAT_ID": "1"}
+        with mock.patch.dict(bot.os.environ, env), \
+                mock.patch.object(bot.urllib.request, "urlopen", lambda url, data=None, timeout=0: sent.append(data) or mock.MagicMock()):
+            self.run_bot(fake)
+        msgs = [bot.urllib.parse.parse_qs(d.decode())["text"][0] for d in sent]
+        self.assertEqual(len(msgs), 2)
+        self.assertIn("opened long 17.857", msgs[0])
+        self.assertIn("long stop set to 135.8", msgs[1])
+
     def test_dry_run_without_keys_places_nothing(self):
         fake = FakeExchange()
         self.run_bot(fake, dry=True)
