@@ -1,0 +1,17 @@
+name: Probe Bybit reachability (temporary)
+on:
+  push:
+    branches: [probe-bybit-geo]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Public read-only market requests (no keys, no orders)
+        run: |
+          for h in api-demo.bybit.com api-testnet.bybit.com api.bybit.com; do
+            echo "== $h"
+            curl -s -m 20 -o body.txt -w "HTTP %{http_code}\n" "https://$h/v5/market/tickers?category=linear&symbol=BTCUSDT" || echo "curl failed"
+            head -c 300 body.txt; echo
+          done
