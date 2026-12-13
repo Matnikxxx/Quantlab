@@ -6,12 +6,15 @@ permissions: {}
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
       - name: Public read-only market requests (no keys, no orders)
         run: |
-          for h in api-demo.bybit.com api-testnet.bybit.com api.bybit.com; do
-            echo "== $h"
-            curl -s -m 20 -o body.txt -w "HTTP %{http_code}\n" "https://$h/v5/market/tickers?category=linear&symbol=BTCUSDT" || echo "curl failed"
-            head -c 300 body.txt; echo
-          done
+          p() { echo "== $1"; curl -s -m 20 -o b.txt -w "HTTP %{http_code}\n" "${@:2}" || echo "curl failed"; head -c 200 b.txt | tr '\n' ' '; echo; }
+          p hyperliquid-testnet https://api.hyperliquid-testnet.xyz/info -H 'Content-Type: application/json' -d '{"type":"allMids"}'
+          p kraken-futures-demo "https://demo-futures.kraken.com/derivatives/api/v3/tickers"
+          p deribit-testnet "https://test.deribit.com/api/v2/public/ticker?instrument_name=BTC-PERPETUAL"
+          p binance-futures-testnet "https://testnet.binancefuture.com/fapi/v1/ticker/price?symbol=BTCUSDT"
+          p okx "https://www.okx.com/api/v5/market/ticker?instId=BTC-USDT-SWAP"
+          p bitmex-testnet "https://testnet.bitmex.com/api/v1/instrument?symbol=XBTUSD&count=1"
+          p alpaca-paper "https://paper-api.alpaca.markets/v2/clock"
