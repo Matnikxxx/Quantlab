@@ -20,6 +20,16 @@ not approved for paper trading. As written they risk the whole account per trade
 | | ETH | 53% | +139% | 298 | 28% | +17% |
 | | SOL | 53% | +216% | 302 | 29% | +30% |
 | | XRP | 52% | +51% | 316 | 44% | +60% |
+| hilbert_expansion_regime | BTC | 31% | +39% | 64 | 14% | +9% |
+| | ETH | 27% | +34% | 84 | 20% | +9% |
+| | SOL | 32% | +33% | 63 | 14% | -6% |
+| | XRP | 31% | +26% | 59 | 10% | +9% |
+| | XAUUSD (to 2026-05) | 31% | +49% | 39 | 8% | n/a |
+| dual_momentum_long | BTC | 27% | +79% | 78 | 23% | +12% |
+| | ETH | 30% | +100% | 44 | 16% | +1% |
+| | SOL | 29% | +21% | 7 | 8% | +21% |
+| | XRP | 29% | +21% | 17 | 13% | +23% |
+| | XAUUSD (to 2026-05) | 37% | +30% | 100 | 7% | n/a |
 
 Buy and hold over the same period: BTC +182%, ETH +21%, SOL +481%, XRP +130%; last 12 months -49% to -62%.
 
@@ -27,3 +37,6 @@ Caveats: consensus_momentum_v6 was designed on BTC 4h over the same years (BTC r
 lowvol_trend uses hourly-bar lengths; on 4h the lengths were divided by 4 (EMA 150, ATR 6, SMA 180).
 consensus_momentum_v6 and lowvol_trend lose on 15m and on forex. bb_breakout_rsi2_fade was designed on BTC 4h
 (BTC result is in-sample); on 1h it is mixed (-15% to +54%); its short side has no stop loss.
+hilbert_expansion_regime was designed on ETH 1h (ETH 1h result +454% is in-sample; 1h is mixed elsewhere).
+dual_momentum_long was designed on BTC 2h; SOL and XRP have very few trades, so their numbers mean little.
+Both have smaller returns but much smaller drawdowns (7-23%) than the first three.
