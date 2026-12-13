@@ -114,7 +114,9 @@ def notify(msg):
     try:
         data = urllib.parse.urlencode({"chat_id": chat, "text": f"[Binance TESTNET bot] {msg}"}).encode()
         urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", data=data, timeout=15).read()
-    except Exception as e:  # a failed alert must not stop trading decisions
+    except urllib.error.HTTPError as e:  # a failed alert must not stop trading decisions
+        print(f"telegram notify failed: HTTP {e.code} {json.loads(e.read() or b'{}').get('description', '')}")
+    except Exception as e:
         print(f"telegram notify failed: {type(e).__name__}")
 
 
