@@ -1,0 +1,94 @@
+// Source: public trader.dev strategy "BTC 4h Consensus Momentum ML v6" (id 01M4MCQY1C4ZG37H892C3WVBHM), copied unchanged 2026-12-13.
+// Paper research only. Not financial advice.
+//@version=6
+strategy("BTC 4h Consensus Momentum ML v6", overlay=false, pyramiding=1,
+     process_orders_on_close=true,
+     commission_type=strategy.commission.percent, commission_value=0.05,
+     initial_capital=10000,
+     default_qty_type=strategy.percent_of_equity, default_qty_value=100,
+     margin_long=80, margin_short=80)
+
+k        = input.int(6, "Bougies par jour (6 = 4h)")
+rankDays = input.int(180, "Fenêtre des rangs (jours)")
+lo       = input.float(0.40, "Score : bas de l'échelle")
+hi       = input.float(0.70, "Score : haut de l'échelle")
+seuil    = input.float(0.50, "Seuil d'entrée tendance")
+levier   = input.float(1.0, "Levier tendance (1,0 recommandé)", minval=0.1, maxval=3.0)
+shortOn  = input.bool(true, "Shorts de rebond en marché baissier")
+sHi      = input.int(60, "Short : RSI 14 au-dessus de")
+sLo      = input.int(40, "Short : sortie quand RSI 14 sous")
+sMax     = input.int(60, "Short : durée max (bougies)")
+sLev     = input.float(1.0, "Short : taille (× capital)", minval=0.1, maxval=3.0)
+
+N = rankDays * k
+
+f1 = ta.cci(hlc3, 20 * k)
+[st, stDir] = ta.supertrend(3.0, 10 * k)
+s2 = stDir < 0 ? 1.0 : 0.0
+f3 = (close - ta.lowest(low, 100 * k)) / (ta.highest(high, 100 * k) - ta.lowest(low, 100 * k))
+bbMid = ta.sma(close, 20 * k)
+bbSd = ta.stdev(close, 20 * k)
+f4 = (close - (bbMid - 2 * bbSd)) / (4 * bbSd)
+f5 = close / ta.sma(close, 20 * k) - 1
+f6 = ta.rsi(close, 14 * k)
+f7 = ta.roc(close, 30 * k)
+f8 = (ta.ema(close, 12 * k) - ta.ema(close, 26 * k)) / close
+f9 = close / ta.highest(close, 365 * k) - 1
+f10 = ta.roc(close, 1 * k)
+f11 = (close - ta.lowest(low, 55 * k)) / (ta.highest(high, 55 * k) - ta.lowest(low, 55 * k))
+f12 = close / ta.sma(close, 50 * k) - 1
+sma20 = ta.sma(close, 20 * k)
+f13 = sma20 / sma20[5 * k] - 1
+f14 = (close - ta.lowest(low, 20 * k)) / (ta.highest(high, 20 * k) - ta.lowest(low, 20 * k))
+f15 = (close - ta.lowest(low, 14 * k)) / (ta.highest(high, 14 * k) - ta.lowest(low, 14 * k))
+obv = ta.obv
+f16 = (obv - obv[20 * k]) / math.sum(volume, 20 * k)
+f17 = ta.roc(close, 90 * k)
+f18 = ta.roc(close, 5 * k)
+f19 = close / ta.sma(close, 100 * k) - 1
+f20 = close / ta.sma(close, 10 * k) - 1
+upd = close > close[k] ? 1.0 : 0.0
+f21 = math.sum(upd, 20 * k) / (20 * k)
+f22 = ta.mfi(hlc3, 14 * k)
+f23 = math.abs(close - close[30 * k]) / (math.sum(math.abs(close - close[1]), 30 * k))
+f24 = ta.roc(close, 20 * k)
+
+score = (ta.percentrank(f1, N) + ta.percentrank(f3, N) + ta.percentrank(f4, N) + ta.percentrank(f5, N) + ta.percentrank(f6, N) + ta.percentrank(f7, N) + ta.percentrank(f8, N) + ta.percentrank(f9, N) + ta.percentrank(f10, N) + ta.percentrank(f11, N) + ta.percentrank(f12, N) + ta.percentrank(f13, N) + ta.percentrank(f14, N) + ta.percentrank(f15, N) + ta.percentrank(f16, N) + ta.percentrank(f17, N) + ta.percentrank(f18, N) + ta.percentrank(f19, N) + ta.percentrank(f20, N) + ta.percentrank(f21, N) + ta.percentrank(f22, N) + ta.percentrank(f23, N) + ta.percentrank(f24, N)) / 100.0
+score := (score + s2) / 24.0
+
+tsm = ((ta.roc(close, 10 * k) > 0 ? 1.0 : 0.0) + (ta.roc(close, 20 * k) > 0 ? 1.0 : 0.0) + (ta.roc(close, 30 * k) > 0 ? 1.0 : 0.0) + (ta.roc(close, 60 * k) > 0 ? 1.0 : 0.0) + (ta.roc(close, 90 * k) > 0 ? 1.0 : 0.0) + (ta.roc(close, 180 * k) > 0 ? 1.0 : 0.0) + (ta.roc(close, 365 * k) > 0 ? 1.0 : 0.0)) / 7.0
+
+raw = math.max(0.0, math.min(1.0, (score - lo) / (hi - lo))) * tsm
+on = not na(raw) and raw >= seuil
+
+sma50d = ta.sma(close, 50 * k)
+sma200d = ta.sma(close, 200 * k)
+bearReg = close < sma200d and sma200d < sma200d[20 * k]
+r14 = ta.rsi(close, 14)
+shortIn = shortOn and bearReg and close < sma50d and r14 > sHi
+shortOut = r14 < sLo
+
+var bool inShort = false
+var int nb = 0
+pos = strategy.position_size
+tq = math.floor(strategy.equity * levier / close * 1000) / 1000
+sq = math.floor(strategy.equity * sLev / close * 1000) / 1000
+
+if on
+    if pos <= 0 and tq > 0
+        strategy.entry("L", strategy.long, qty = tq, comment="Entrée tendance")
+    inShort := false
+else
+    if pos > 0
+        strategy.close_all(comment="Sortie tendance")
+    else if inShort
+        nb += 1
+        if shortOut or nb >= sMax
+            strategy.close_all(comment="Rachat short")
+            inShort := false
+    else if pos == 0 and shortIn and sq > 0
+        strategy.entry("S", strategy.short, qty = sq, comment="Short rebond")
+        inShort := true
+        nb := 0
+
+plot(raw, title="Signal tendance", color=color.orange, linewidth=2)

@@ -1,0 +1,13 @@
+// Source: public trader.dev strategy "LowVol Trend Strict 0.8" (id 01M4SCTWDFZ4VCJRWAJAQ80Y7V), copied unchanged 2026-12-13.
+// 4h version used in tests: ta.ema(close,150), ta.atr(6), ta.sma(v,180). Values below are for 1h.
+// Paper research only. Not financial advice.
+//@version=6
+strategy("LowVol Trend Strict 0.8", overlay=true, process_orders_on_close=true, pyramiding=1, commission_type=strategy.commission.percent, commission_value=0.05, default_qty_type=strategy.percent_of_equity, default_qty_value=100, margin_long=100, margin_short=100, initial_capital=10000)
+e = ta.ema(close,600)
+v = ta.atr(24)/close
+vb = ta.sma(v,720)
+
+if close > e and v < vb*0.8 and true and strategy.position_size == 0
+    strategy.entry("L", strategy.long)
+if close < e or false
+    strategy.close("L")
