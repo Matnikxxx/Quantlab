@@ -2,8 +2,9 @@ name: Binance testnet bot (strategy 1, paper only)
 
 on:
   schedule:
-    - cron: "7 0,4,8,12,16,20 * * *"   # a few minutes after each 4h candle closes (UTC)
-    - cron: "37 0,4,8,12,16,20 * * *"  # second chance if the first run is delayed or skipped
+    # Hourly: GitHub drops many scheduled runs, so each 4h candle gets 4 independent tries.
+    # Runs after the first one for a candle just log "candle already handled". ~720 min/month.
+    - cron: "7 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:
