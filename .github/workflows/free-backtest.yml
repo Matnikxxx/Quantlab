@@ -1,0 +1,63 @@
+name: Free backtest (OKX 4h data, research only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      strategies:
+        description: "Comma-separated names from backtester/strategies.py, or all"
+        default: "all"
+      coins:
+        description: "Comma-separated, e.g. BTC,ETH,SOL,XRP"
+        default: "BTC,ETH,SOL,XRP"
+      from:
+        description: "Start date YYYY-MM-DD"
+        default: "2023-01-01"
+      to:
+        description: "End date YYYY-MM-DD (empty = today)"
+        default: ""
+      windows:
+        description: "Optional, space-separated NAME=YYYY-MM-DD:YYYY-MM-DD (returns of trades closed in each)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: free-backtest
+  cancel-in-progress: false
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backtester
+    env:   # inputs go through env and are validated before use, never pasted into the script
+      STRATEGIES: ${{ inputs.strategies }}
+      COINS: ${{ inputs.coins }}
+      FROM: ${{ inputs.from }}
+      TO: ${{ inputs.to }}
+      WINDOWS: ${{ inputs.windows }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: backtester/data
+          key: okx-4h-${{ github.run_id }}
+          restore-keys: okx-4h-
+      - name: Validate inputs
+        run: |
+          [[ "$STRATEGIES" =~ ^[a-z0-9_,]+$ ]] || { echo "bad strategies"; exit 1; }
+          [[ "$COINS" =~ ^[A-Z0-9,]+$ ]] || { echo "bad coins"; exit 1; }
+          [[ "$FROM" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "bad from"; exit 1; }
+          [[ -z "$TO" || "$TO" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "bad to"; exit 1; }
+          [[ "$WINDOWS" =~ ^([A-Za-z0-9_-]+=[0-9]{4}-[0-9]{2}-[0-9]{2}:[0-9]{4}-[0-9]{2}-[0-9]{2}( |$))*$ ]] || { echo "bad windows"; exit 1; }
+      - name: Engine tests
+        run: python -m unittest test_engine -q
+      - name: Backtest
+        run: |
+          args=(--strategies "$STRATEGIES" --coins "$COINS" --from "$FROM")
+          [ -n "$TO" ] && args+=(--to "$TO")
+          for w in $WINDOWS; do args+=(--window "$w"); done
+          python run.py "${args[@]}"

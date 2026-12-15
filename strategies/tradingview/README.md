@@ -63,6 +63,9 @@ Both have smaller returns but much smaller drawdowns (7-23%) than the first thre
 nnfx_uo_sma was tuned on ETH 4h (ETH result is in-sample); the only one in batch 5 positive on all 4 coins over
 the last 12 months. faber_mm200 (price vs 200-bar average) was designed on BTC 4h (BTC result is in-sample).
 Both are long-only in practice and made no trades from mid-October to 2026-12-15 (falling market).
-ma_trend_ema100 (batch 6, designed on BTC 4h, BTC in-sample) had the smallest last-12-month drawdowns (5-9%).
+ma_trend_ema100 (batch 6, designed on BTC 4h, BTC in-sample): WARNING, its Pine has a hardcoded cutoff
+(closeTs = 2025-02-13) that closes every position one candle after entry from that date on. Its results after
+Feb 2025, including the small last-12-month drawdowns, are not real trend trades. All of its profit is from
+before the cutoff. backtester/ has a version without the cutoff (ma_trend_ema100_nocutoff).
 trx_t8_336 was designed on BTC 1h (BTC in-sample); XRP is weak (+16%, 74% drawdown). Both are long-only and
 nearly idle from 2026-11-01 to 2026-12-16 (MA Trend: one small loss per coin; TRX: no trades).
