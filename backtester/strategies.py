@@ -400,7 +400,8 @@ def f69_vwap_z(bars):
 
 
 def a_disp_displacement(bars):
-    """A-DISP: big candle (body > 2xATR) breaking the 30-bar high/low with the EMA200 trend; 100% equity, ATR trail."""
+    """A-DISP: big candle (body > 2xATR) breaking the 30-bar high/low with the EMA200 trend; 100% equity, ATR trail.
+    UNVERIFIED: on BTC 2021-2024 this port makes 55 trades vs trader.dev's 91; do not trust its numbers yet."""
     o, h, l, c = bars["o"], bars["h"], bars["l"], bars["c"]
     a, hi, lo, tr = atr(h, l, c, 14), prev_extreme(h, 30, max), prev_extreme(l, 30, min), ema(c, 200)
     st = {"lt": None, "st": None}
