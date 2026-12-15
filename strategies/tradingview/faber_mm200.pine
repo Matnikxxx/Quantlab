@@ -1,0 +1,9 @@
+// Source: public trader.dev strategy "E2 Faber MM200 BTCUSDT 4h" (id 01M20FWKSF635XAMMRB4F4PMF5), copied unchanged 2026-12-15.
+// Paper research only. Not financial advice.
+//@version=6
+strategy("E2 Faber", overlay=true, pyramiding=1, process_orders_on_close=true, commission_type=strategy.commission.percent, commission_value=0.05, initial_capital=10000, default_qty_type=strategy.percent_of_equity, default_qty_value=100, margin_long=100, margin_short=100)
+mm = ta.sma(close, 200)
+if not na(mm) and close > mm and strategy.position_size == 0
+    strategy.entry("L", strategy.long)
+if not na(mm) and close < mm and strategy.position_size > 0
+    strategy.close("L")

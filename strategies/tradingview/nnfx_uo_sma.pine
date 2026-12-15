@@ -1,0 +1,48 @@
+// Source: public trader.dev strategy "NNFX UO SMA H4 ETH optimised" (id 01M1G7JWBW7XXV33K273H5G1BH), copied unchanged 2026-12-15.
+// Paper research only. Not financial advice.
+//@version=6
+strategy("NNFX UO SMA H4 ETH optimised", overlay=true, pyramiding=1, process_orders_on_close=true, commission_type=strategy.commission.percent, commission_value=0.05, initial_capital=10000, default_qty_type=strategy.percent_of_equity, default_qty_value=100, margin_long=100, margin_short=100)
+
+uoLen1  = input.int(5,   "UO fast")
+uoLen2  = input.int(21,  "UO mid")
+uoLen3  = input.int(28,  "UO slow")
+entTh   = input.float(55, "UO entry threshold")
+exTh    = input.float(45, "UO exit threshold")
+fastLen = input.int(10,  "Fast MA")
+slowLen = input.int(200, "Slow MA")
+baseLen = input.int(18,  "Baseline MA")
+atrLen  = input.int(7,   "ATR length")
+atrMult = input.float(3.0, "ATR stop mult")
+
+pc  = nz(close[1], close)
+bp  = close - math.min(low, pc)
+trr = math.max(high, pc) - math.min(low, pc)
+s1  = math.sum(trr, uoLen1)
+s2  = math.sum(trr, uoLen2)
+s3  = math.sum(trr, uoLen3)
+a1  = s1 > 0 ? math.sum(bp, uoLen1) / s1 : 0.0
+a2  = s2 > 0 ? math.sum(bp, uoLen2) / s2 : 0.0
+a3  = s3 > 0 ? math.sum(bp, uoLen3) / s3 : 0.0
+uo  = 100 * (4 * a1 + 2 * a2 + a3) / 7
+
+fastMA = ta.sma(close, fastLen)
+slowMA = ta.sma(close, slowLen)
+baseMA = ta.sma(close, baseLen)
+atrv   = ta.atr(atrLen)
+
+ready = not na(slowMA) and not na(baseMA) and not na(atrv)
+longEntry = ready and uo > entTh and fastMA > slowMA and close > baseMA
+longExit  = uo < exTh or close < baseMA
+
+var float longStop = na
+
+if longEntry and strategy.position_size == 0
+    strategy.entry("L", strategy.long)
+    longStop := close - atrv * atrMult
+
+if strategy.position_size > 0
+    strategy.exit("LX", from_entry="L", stop=longStop)
+    if longExit
+        strategy.close("L")
+
+plot(uo, "UO")

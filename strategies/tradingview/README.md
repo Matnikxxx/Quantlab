@@ -30,6 +30,16 @@ not approved for paper trading. As written they risk the whole account per trade
 | | SOL | 29% | +21% | 7 | 8% | +21% |
 | | XRP | 29% | +21% | 17 | 13% | +23% |
 | | XAUUSD (to 2026-05) | 37% | +30% | 100 | 7% | n/a |
+| nnfx_uo_sma | BTC | 29% | +65% | 276 | 33% | +18% |
+|  | ETH | 35% | +229% | 226 | 31% | +4% |
+|  | SOL | 31% | +545% | 235 | 39% | +15% |
+|  | XRP | 25% | +31% | 223 | 52% | +3% |
+|  | XAUUSD (to 2026-05) | 31% | +35% | 195 | 16% | n/a |
+| faber_mm200 | BTC | 18% | +297% | 114 | 27% | +5% |
+|  | ETH | 15% | +205% | 113 | 42% | +13% |
+|  | SOL | 18% | +826% | 135 | 56% | -3% |
+|  | XRP | 15% | +101% | 144 | 55% | -1% |
+|  | XAUUSD (to 2026-05) | 17% | +67% | 93 | 20% | n/a |
 
 Buy and hold over the same period: BTC +182%, ETH +21%, SOL +481%, XRP +130%; last 12 months -49% to -62%.
 
@@ -40,3 +50,6 @@ consensus_momentum_v6 and lowvol_trend lose on 15m and on forex. bb_breakout_rsi
 hilbert_expansion_regime was designed on ETH 1h (ETH 1h result +454% is in-sample; 1h is mixed elsewhere).
 dual_momentum_long was designed on BTC 2h; SOL and XRP have very few trades, so their numbers mean little.
 Both have smaller returns but much smaller drawdowns (7-23%) than the first three.
+nnfx_uo_sma was tuned on ETH 4h (ETH result is in-sample); the only one in batch 5 positive on all 4 coins over
+the last 12 months. faber_mm200 (price vs 200-bar average) was designed on BTC 4h (BTC result is in-sample).
+Both are long-only in practice and made no trades from mid-October to 2026-12-15 (falling market).
