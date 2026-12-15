@@ -1,5 +1,8 @@
 """Python ports of the saved Pine strategies (strategies/tradingview/*.pine). Each `make(bars)` precomputes
 indicators and returns `step(eng, i)`, run once per closed bar. Keep each port line-for-line with its Pine."""
+import bisect
+import math
+
 from engine import atr, ema, rolling_sum, sma, stdev
 
 
@@ -163,3 +166,268 @@ def btc_trend_regime(bars):
 
 STRATEGIES = {f.__name__: f for f in (ema20_50, faber_mm200, ma_trend_ema100, ma_trend_ema100_nocutoff, trx_t8_336, nnfx_uo_sma,
                                    h008_ema200, btc_trend_regime)}
+
+
+# ---------------- long + short strategies (batch 7). Risk-sized ones risk 1% of equity per trade (capped at 100%).
+def prev_extreme(x, n, fn):
+    """Pine ta.highest/lowest(x, n)[1]: extreme of the n bars before this one."""
+    return [None] * n + [fn(x[i - n:i]) for i in range(n, len(x))]
+
+
+def percentrank(x, n):
+    """Pine ta.percentrank: % of the previous n values that are <= the current one."""
+    out, win = [None] * len(x), []   # win: the previous n values, kept sorted
+    for i, v in enumerate(x):
+        if i >= n and v is not None and len(win) == n:
+            out[i] = 100 * bisect.bisect_right(win, v) / n
+        if v is None:
+            win = []
+            continue
+        bisect.insort(win, v)
+        if len(win) > n:
+            win.remove(x[i - n])
+    return out
+
+
+def correlation(x, n):
+    """Pine ta.correlation(x, bar_index, n): Pearson correlation of x with time over n bars."""
+    out = [None] * len(x)
+    tm = (n - 1) / 2
+    tv = sum((k - tm) ** 2 for k in range(n))
+    for i in range(n - 1, len(x)):
+        w = x[i - n + 1:i + 1]
+        m = sum(w) / n
+        sxy = sum((w[k] - m) * (k - tm) for k in range(n))
+        sxx = sum((v - m) ** 2 for v in w)
+        out[i] = sxy / math.sqrt(sxx * tv) if sxx > 0 else 0.0
+    return out
+
+
+def risk_qty(eng, c, stop_dist, cap=1.0):
+    eq = eng.equity(c)
+    return min(eq * 0.01 / stop_dist, eq * cap / c)
+
+
+def _calm(c):
+    roc1 = [None] + [100 * (c[i] - c[i - 1]) / c[i - 1] for i in range(1, len(c))]
+    return [v is not None and v <= 60 for v in percentrank(stdev(roc1, 180), 2190)]
+
+
+def _trail_exits(eng, st, c, a, tr_mult, close_long=False, close_short=False):
+    """Shared S22/S27/S29/S17 exit block: ratchet the ATR trail, rest a stop, optional signal close."""
+    if eng.position > 0:
+        st["tl"] = max(st["tl"], c - a * tr_mult)
+        eng.exit(stop=st["tl"], direction=1)
+        if close_long:
+            eng.close()
+    if eng.position < 0:
+        st["ts"] = min(st["ts"], c + a * tr_mult)
+        eng.exit(stop=st["ts"], direction=-1)
+        if close_short:
+            eng.close()
+
+
+def s29_donchian_ensemble(bars):
+    """S29: vote of 5 Donchian breakouts (20..320 bars); enter long/short when the vote crosses +-0.6, 1% risk."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    chans = [(prev_extreme(h, n, max), prev_extreme(l, n, min)) for n in (20, 40, 80, 160, 320)]
+    a = atr(h, l, c, 14)
+    st = {"s": [0.0] * 5, "prev": 0.0, "tl": None, "ts": None}
+
+    def step(eng, i):
+        for k, (hi, lo) in enumerate(chans):
+            if hi[i] is not None and c[i] > hi[i]:
+                st["s"][k] = 1.0
+            if lo[i] is not None and c[i] < lo[i]:
+                st["s"][k] = -1.0
+        score, prev = sum(st["s"]) / 5, st["prev"]
+        st["prev"] = score
+        if a[i] is None:
+            return
+        flat = eng.position == 0
+        if flat and score >= 0.6 > prev:
+            eng.entry(1, risk_qty(eng, c[i], a[i] * 2))
+            st["tl"] = c[i] - a[i] * 2
+        if flat and score <= -0.6 < prev:
+            eng.entry(-1, risk_qty(eng, c[i], a[i] * 2))
+            st["ts"] = c[i] + a[i] * 2
+        _trail_exits(eng, st, c[i], a[i], 3.5, score < 0.2, score > -0.2)
+    return step
+
+
+def s27_trend_quality(bars):
+    """S27: 30-bar breakout only when price is trending cleanly (|correlation with time| > 0.6 over 50 bars)."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    r, hi, lo, a = correlation(c, 50), prev_extreme(h, 30, max), prev_extreme(l, 30, min), atr(h, l, c, 14)
+    st = {"tl": None, "ts": None}
+
+    def step(eng, i):
+        if None in (r[i], hi[i], a[i]):
+            return
+        if eng.position == 0 and r[i] > 0.6 and c[i] > hi[i]:
+            eng.entry(1, risk_qty(eng, c[i], a[i] * 2))
+            st["tl"] = c[i] - a[i] * 2
+        if eng.position == 0 and r[i] < -0.6 and c[i] < lo[i]:
+            eng.entry(-1, risk_qty(eng, c[i], a[i] * 2))
+            st["ts"] = c[i] + a[i] * 2
+        _trail_exits(eng, st, c[i], a[i], 3.0)
+    return step
+
+
+def s22_momentum_tstat(bars):
+    """S22: 30-bar return in units of its volatility; enter on crossing +-1.5, exit when it flips sign."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    r = [None] + [math.log(c[i] / c[i - 1]) for i in range(1, len(c))]
+    sd = stdev(r, 180)
+    z = [None if i < 30 or sd[i] is None or sd[i] == 0 else math.log(c[i] / c[i - 30]) / (sd[i] * math.sqrt(30))
+         for i in range(len(c))]
+    a = atr(h, l, c, 14)
+    lvl_up, lvl_dn = [1.5] * len(c), [-1.5] * len(c)
+    st = {"tl": None, "ts": None}
+
+    def step(eng, i):
+        if a[i] is None or z[i] is None:
+            return
+        if eng.position == 0 and cross_over(z, lvl_up, i):
+            eng.entry(1, risk_qty(eng, c[i], a[i] * 2.5))
+            st["tl"] = c[i] - a[i] * 2.5
+        if eng.position == 0 and cross_over(lvl_dn, z, i):
+            eng.entry(-1, risk_qty(eng, c[i], a[i] * 2.5))
+            st["ts"] = c[i] + a[i] * 2.5
+        _trail_exits(eng, st, c[i], a[i], 3.5, z[i] < 0, z[i] > 0)
+    return step
+
+
+def s17_macd_trend(bars):
+    """S17: MACD/signal cross on the trend side of zero and of EMA200; exit when MACD crosses zero."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    e12, e26 = ema(c, 12), ema(c, 26)
+    macd = [None if None in (x, y) else x - y for x, y in zip(e12, e26)]
+    sig, e200, a = ema(macd, 9), ema(c, 200), atr(h, l, c, 14)
+    st = {"tl": None, "ts": None}
+
+    def step(eng, i):
+        if None in (macd[i], sig[i], e200[i], a[i]):
+            return
+        if eng.position == 0 and cross_over(macd, sig, i) and macd[i] > 0 and c[i] > e200[i]:
+            eng.entry(1, risk_qty(eng, c[i], a[i] * 2.5))
+            st["tl"] = c[i] - a[i] * 2.5
+        if eng.position == 0 and cross_over(sig, macd, i) and macd[i] < 0 and c[i] < e200[i]:
+            eng.entry(-1, risk_qty(eng, c[i], a[i] * 2.5))
+            st["ts"] = c[i] + a[i] * 2.5
+        _trail_exits(eng, st, c[i], a[i], 3.5, macd[i] < 0, macd[i] > 0)
+    return step
+
+
+def _regime_breakout(bars, long_sig, short_sig):
+    """Shared S76/S77 body: reversal entries at 1% risk (cap 98%), 2xATR stop, 4xATR chandelier trail."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    a = atr(h, l, c, 14)
+    st = {"ls": None, "ss": None, "bh": None, "bl": None}
+
+    def step(eng, i):
+        if a[i] is None:
+            return
+        q = risk_qty(eng, c[i], 2 * a[i], 0.98)
+        if long_sig(i) and eng.position <= 0:
+            eng.entry(1, q)
+            st["ls"], st["bh"] = c[i] - 2 * a[i], h[i]
+        elif short_sig(i) and eng.position >= 0:
+            eng.entry(-1, q)
+            st["ss"], st["bl"] = c[i] + 2 * a[i], l[i]
+        else:
+            if eng.position > 0:
+                st["bh"] = max(st["bh"], h[i])
+                st["ls"] = max(st["ls"], st["bh"] - 4 * a[i])
+            if eng.position < 0:
+                st["bl"] = min(st["bl"], l[i])
+                st["ss"] = min(st["ss"], st["bl"] + 4 * a[i])
+        eng.exit(stop=st["ls"], direction=1)
+        eng.exit(stop=st["ss"], direction=-1)
+    return step
+
+
+def s77_donchian_vr(bars):
+    """S77: Donchian(20) breakout with EMA200 trend, choppy base (variance ratio < 1), calm volatility;
+    shorts only below the ~daily SMA200 (SMA1200 on 4h)."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    e, s, calm = ema(c, 200), sma(c, 1200), _calm(c)
+    up, dn = prev_extreme(h, 20, max), prev_extreme(l, 20, min)
+    r1 = [None] + [math.log(c[i] / c[i - 1]) for i in range(1, len(c))]
+    r6 = [None] * 6 + [math.log(c[i] / c[i - 6]) for i in range(6, len(c))]
+    s6, s1 = stdev(r6, 360), stdev(r1, 360)
+    vr = [None if None in (x, y) or y == 0 else x * x / (6 * y * y) for x, y in zip(s6, s1)]
+    ok = lambda i: None not in (e[i], vr[i], up[i]) and vr[i] < 1 and calm[i]
+    return _regime_breakout(bars, lambda i: ok(i) and c[i] > up[i] and c[i] > e[i],
+                            lambda i: ok(i) and c[i] < dn[i] and c[i] < e[i] and s[i] is not None and c[i] < s[i])
+
+
+def s76_keltner_volume(bars):
+    """S76: Keltner(20, 2xATR10) breakout with 1.5x volume, EMA200 trend, calm volatility; shorts below SMA1200."""
+    h, l, c, v = bars["h"], bars["l"], bars["c"], bars["v"]
+    mid, a10, e, s, calm = ema(c, 20), atr(h, l, c, 10), ema(c, 200), sma(c, 1200), _calm(c)
+    ku = [None if None in (m, x) else m + 2 * x for m, x in zip(mid, a10)]
+    kl = [None if None in (m, x) else m - 2 * x for m, x in zip(mid, a10)]
+    vs = sma(v, 20)
+    rvol = [None if i < 1 or vs[i - 1] in (None, 0) else v[i] / vs[i - 1] for i in range(len(c))]
+    ok = lambda i: i > 0 and None not in (ku[i], ku[i - 1], e[i], rvol[i]) and rvol[i] > 1.5 and calm[i]
+    return _regime_breakout(bars, lambda i: ok(i) and c[i] > ku[i] and c[i - 1] <= ku[i - 1] and c[i] > e[i],
+                            lambda i: ok(i) and c[i] < kl[i] and c[i - 1] >= kl[i - 1] and c[i] < e[i]
+                            and s[i] is not None and c[i] < s[i])
+
+
+def f69_vwap_z(bars):
+    """F69: close far (z > 2.5) above/below its 42-bar rolling VWAP -> follow it; 2xATR stop and target, 50% size."""
+    h, l, c, v = bars["h"], bars["l"], bars["c"], bars["v"]
+    hlc3 = [(x + y + z) / 3 for x, y, z in zip(h, l, c)]
+    pv, vv = rolling_sum([p * q for p, q in zip(hlc3, v)], 42), rolling_sum(v, 42)
+    resid = [None if p is None or not q else c[i] - p / q for i, (p, q) in enumerate(zip(pv, vv))]
+    sd = stdev(resid, 42)
+    z = [None if r is None or not s else r / s for r, s in zip(resid, sd)]
+    a = atr(h, l, c, 14)
+
+    def step(eng, i):
+        if eng.position != 0 or a[i] is None or z[i] is None:
+            return
+        q = eng.equity(c[i]) * 0.5 / c[i]
+        if z[i] > 2.5:
+            eng.entry(1, q)
+            eng.exit(stop=c[i] - a[i] * 2, limit=c[i] + a[i] * 2, direction=1)
+        elif z[i] < -2.5:
+            eng.entry(-1, q)
+            eng.exit(stop=c[i] + a[i] * 2, limit=c[i] - a[i] * 2, direction=-1)
+    return step
+
+
+def a_disp_displacement(bars):
+    """A-DISP: big candle (body > 2xATR) breaking the 30-bar high/low with the EMA200 trend; 100% equity, ATR trail."""
+    o, h, l, c = bars["o"], bars["h"], bars["l"], bars["c"]
+    a, hi, lo, tr = atr(h, l, c, 14), prev_extreme(h, 30, max), prev_extreme(l, 30, min), ema(c, 200)
+    st = {"lt": None, "st": None}
+
+    def step(eng, i):
+        if None in (a[i], hi[i], tr[i]):
+            return
+        big = abs(c[i] - o[i]) > a[i] * 2
+        if big and c[i] > o[i] and c[i] > hi[i] and c[i] > tr[i] and eng.position <= 0:
+            eng.entry(1)
+            st["lt"] = c[i] - a[i] * 2
+        if big and c[i] < o[i] and c[i] < lo[i] and c[i] < tr[i] and eng.position >= 0:
+            eng.entry(-1)
+            st["st"] = c[i] + a[i] * 2
+        if eng.position > 0:
+            n1 = c[i] - a[i] * 3
+            st["lt"] = n1 if st["lt"] is None else max(st["lt"], n1)
+            eng.exit(stop=st["lt"], direction=1)
+        if eng.position < 0:
+            n2 = c[i] + a[i] * 3
+            st["st"] = n2 if st["st"] is None else min(st["st"], n2)
+            eng.exit(stop=st["st"], direction=-1)
+    return step
+
+
+for _f in (s77_donchian_vr, s76_keltner_volume):
+    _f.warmup = 2700                 # SMA1200 and a 2190-bar volatility rank need ~2400 bars of history
+LONG_SHORT = [s29_donchian_ensemble, s27_trend_quality, s22_momentum_tstat, s17_macd_trend, s77_donchian_vr,
+              s76_keltner_volume, f69_vwap_z, a_disp_displacement]
+STRATEGIES.update({f.__name__: f for f in LONG_SHORT})

@@ -29,7 +29,7 @@ def _get(url):
             time.sleep(2 * (attempt + 1))
 
 
-def candles(coin, start="2022-01-01"):
+def candles(coin, start="2020-06-01"):
     """Completed 4h candles of COIN-USDT-SWAP from `start` to now: dict of lists t (open time, ms), o, h, l, c, v."""
     inst = f"{coin}-USDT-SWAP"
     CACHE.mkdir(exist_ok=True)

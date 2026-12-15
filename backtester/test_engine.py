@@ -58,3 +58,25 @@ class EngineTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExtraTest(unittest.TestCase):
+    def test_take_profit_and_stop_same_bar_use_nearer_extreme_first(self):
+        b = bars([(100, 100, 100, 100), (100, 112, 99, 105), (100, 101, 85, 90)])
+
+        def step(eng, i):
+            if i == 0:
+                eng.entry(1, qty=5)
+                eng.exit(stop=90, limit=110, direction=1)
+        eng = Engine(b, capital=1000, fee=0).run(step)
+        self.assertEqual((eng.trades[0]["exit"], len(eng.trades)), (110, 1))  # only the limit is in bar 1's range
+
+        b2 = bars([(100, 100, 100, 100), (100, 110, 85, 100)])  # both in range; open nearer the high
+        eng2 = Engine(b2, capital=1000, fee=0).run(step)
+        self.assertEqual(eng2.trades[0]["exit"], 110)
+
+    def test_percentrank_matches_brute_force(self):
+        from strategies import percentrank
+        x = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5]
+        brute = [None] * 3 + [100 * sum(v <= x[i] for v in x[i - 3:i]) / 3 for i in range(3, len(x))]
+        self.assertEqual(percentrank(x, 3), brute)

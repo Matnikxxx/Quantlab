@@ -16,6 +16,7 @@ def backtest(name, coin, start, end=None, warmup=300):
     (mean gap 6% on 20 strategy/coin pairs); use more for strategies with very long lookbacks."""
     bars = candles(coin)
     hi = ms(end) + DAY if end else 1 << 62
+    warmup = max(warmup, getattr(STRATEGIES[name], "warmup", 0))
     first = next(k for k, t in enumerate(bars["t"]) if t >= ms(start))
     keep = [k for k, t in enumerate(bars["t"]) if k >= first - warmup and t < hi]
     bars = {key: [col[k] for k in keep] for key, col in bars.items()}
