@@ -1,0 +1,118 @@
+// Source: public trader.dev strategy "TRX T_8_336 (BTCUSDT)" (id 01M36TKBKWR5ZWGQABTBXKQ292), copied unchanged 2026-12-16.
+// Paper research only. Not financial advice.
+//@version=6
+// TRX: dual-EMA trend-regime strategy (research framework). Defaults reproduce baseline BL04 exactly
+// (EMA16 > EMA336 long-only, 100% notional, exit on regime flip, no stop, governors off).
+// Signals on bar close; orders fill at the signal bar close (process_orders_on_close) - TradingKit parity profile.
+strategy("TRX T_8_336", overlay=true, pyramiding=1, process_orders_on_close=true, commission_type=strategy.commission.percent, commission_value=0.05, initial_capital=10000, default_qty_type=strategy.percent_of_equity, default_qty_value=100, margin_long=100, margin_short=100)
+
+// ---------- Regime
+fastLen = input.int(8, "Fast EMA", minval=1, maxval=2000)
+slowLen = input.int(336, "Slow EMA", minval=2, maxval=5000)
+allowShort = input.int(0, "Allow shorts in bear regime", minval=0, maxval=1)
+// ---------- Sizing: 0 = fixed % notional, 1 = volatility target, 2 = risk % to ATR stop
+sizeMode = input.int(0, "Sizing 0=fixed 1=vol target 2=ATR-stop risk", minval=0, maxval=2)
+sizePct = input.float(100.0, "Fixed notional % equity", minval=1.0, maxval=100.0, step=1.0)
+targetVol = input.float(40.0, "Vol target annualised %", minval=5.0, maxval=200.0, step=1.0)
+rvLen = input.int(720, "Realised vol lookback bars", minval=20, maxval=5000)
+barsPerYear = input.float(8760.0, "Bars per year", minval=1.0, maxval=200000.0, step=1.0)
+riskPct = input.float(1.0, "Risk per trade % equity", minval=0.1, maxval=10.0, step=0.1)
+maxExpPct = input.float(100.0, "Max position notional % equity", minval=1.0, maxval=100.0, step=1.0)
+// ---------- Protective stop (0 = off). After a stop-out, no re-entry until the regime flips.
+useStop = input.int(0, "Use protective ATR stop", minval=0, maxval=1)
+stopAtrLen = input.int(24, "Stop ATR length", minval=2, maxval=500)
+stopMult = input.float(6.0, "Stop ATR multiple", minval=0.5, maxval=50.0, step=0.5)
+// ---------- Risk governors (100 / 0 = off)
+ddThrottlePct = input.float(100.0, "Halve size when drawdown % >=", minval=1.0, maxval=100.0, step=1.0)
+ddHaltPct = input.float(100.0, "Halt new entries when drawdown % >=", minval=1.0, maxval=100.0, step=1.0)
+dayLossPct = input.float(100.0, "Daily loss limit %", minval=0.5, maxval=100.0, step=0.5)
+maxConsecLoss = input.int(0, "Pause after N consecutive losses (0=off)", minval=0, maxval=50)
+lossPauseBars = input.int(24, "Pause length bars", minval=1, maxval=5000)
+dowMon = input.int(1, "Enter Monday", minval=0, maxval=1)
+dowTue = input.int(1, "Enter Tuesday", minval=0, maxval=1)
+dowWed = input.int(1, "Enter Wednesday", minval=0, maxval=1)
+dowThu = input.int(1, "Enter Thursday", minval=0, maxval=1)
+dowFri = input.int(1, "Enter Friday", minval=0, maxval=1)
+dowSat = input.int(1, "Enter Saturday", minval=0, maxval=1)
+dowSun = input.int(1, "Enter Sunday", minval=0, maxval=1)
+
+// ---------- Indicators (confirmed bars only; no higher-timeframe requests)
+fastE = fastLen <= 1 ? close : ta.ema(close, fastLen)
+slowE = ta.ema(close, slowLen)
+bull = fastE > slowE
+bear = fastE < slowE
+ret1 = math.log(close / close[1])
+rv = ta.stdev(ret1, rvLen) * math.sqrt(barsPerYear) * 100.0
+atrS = ta.atr(stopAtrLen)
+
+// ---------- Risk state
+eq = strategy.equity
+var float peakEq = na
+peakEq := na(peakEq) ? eq : math.max(peakEq, eq)
+ddPct = peakEq > 0 ? (peakEq - eq) / peakEq * 100.0 : 0.0
+dayId = math.floor(time / 86400000)
+var float dayStartEq = na
+if na(dayStartEq) or dayId != dayId[1]
+    dayStartEq := eq
+dayLoss = dayStartEq > 0 ? (dayStartEq - eq) / dayStartEq * 100.0 : 0.0
+nClosed = strategy.closedtrades
+var float lastNp = 0.0
+var int consecLoss = 0
+var int pauseUntil = -1
+var bool blockLong = false
+var bool blockShort = false
+if nClosed > nz(nClosed[1])
+    consecLoss := strategy.netprofit - lastNp < 0 ? consecLoss + 1 : 0
+    lastNp := strategy.netprofit
+    if maxConsecLoss > 0 and consecLoss >= maxConsecLoss
+        pauseUntil := bar_index + lossPauseBars
+        consecLoss := 0
+    // a position that closed while its regime was still intact on the previous bar was stopped out:
+    // wait for a fresh regime before re-entering that side (regime-flip exits never set this)
+    if useStop == 1 and strategy.position_size[1] > 0 and bull[1] and bull
+        blockLong := true
+    if useStop == 1 and strategy.position_size[1] < 0 and bear[1] and bear
+        blockShort := true
+if bear
+    blockLong := false
+if bull
+    blockShort := false
+// Engine note: TradingKit's `dayofweek` never matches, so the UTC weekday is derived from time (1=Sunday ... 7=Saturday).
+dow = (math.floor(time / 86400000) + 4) % 7 + 1
+dowOK = (dow == 2 and dowMon == 1) or (dow == 3 and dowTue == 1) or (dow == 4 and dowWed == 1) or (dow == 5 and dowThu == 1) or (dow == 6 and dowFri == 1) or (dow == 7 and dowSat == 1) or (dow == 1 and dowSun == 1)
+canEnter = ddPct < ddHaltPct and dayLoss < dayLossPct and bar_index >= pauseUntil and dowOK
+riskMult = ddPct >= ddThrottlePct ? 0.5 : 1.0
+
+// ---------- Position size (notional fraction of equity), capped at maxExpPct; qty in coins
+stopDist = stopMult * atrS
+fracFixed = sizePct / 100.0
+fracVol = na(rv) or rv <= 0 ? 0.0 : targetVol / rv
+fracRisk = stopDist > 0 ? (riskPct / 100.0) * close / stopDist : 0.0
+frac = math.min(sizeMode == 0 ? fracFixed : sizeMode == 1 ? fracVol : fracRisk, maxExpPct / 100.0) * riskMult
+qty = eq * frac / close
+
+var float longStop = na
+var float shortStop = na
+
+// ---------- Entries / exits
+if bull and strategy.position_size <= 0 and not blockLong and canEnter and qty > 0
+    strategy.entry("L", strategy.long, qty=qty)
+    longStop := close - stopDist
+    if useStop == 1
+        strategy.exit("LX", from_entry="L", stop=longStop)
+if allowShort == 1 and bear and strategy.position_size >= 0 and not blockShort and canEnter and qty > 0
+    strategy.entry("S", strategy.short, qty=qty)
+    shortStop := close + stopDist
+    if useStop == 1
+        strategy.exit("SX", from_entry="S", stop=shortStop)
+if bear and strategy.position_size > 0
+    strategy.close("L")
+if bull and strategy.position_size < 0
+    strategy.close("S")
+if useStop == 1 and strategy.position_size > 0
+    strategy.exit("LX", from_entry="L", stop=longStop)
+if useStop == 1 and strategy.position_size < 0
+    strategy.exit("SX", from_entry="S", stop=shortStop)
+
+plot(fastE, "fast")
+plot(slowE, "slow")

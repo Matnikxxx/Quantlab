@@ -40,6 +40,16 @@ not approved for paper trading. As written they risk the whole account per trade
 |  | SOL | 18% | +826% | 135 | 56% | -3% |
 |  | XRP | 15% | +101% | 144 | 55% | -1% |
 |  | XAUUSD (to 2026-05) | 17% | +67% | 93 | 20% | n/a |
+| ma_trend_ema100 | BTC | 33% | +319% | 190 | 31% | -2% |
+|  | ETH | 25% | +73% | 204 | 43% | +5% |
+|  | SOL | 32% | +827% | 209 | 46% | -6% |
+|  | XRP | 27% | +158% | 251 | 61% | +7% |
+|  | XAUUSD (to 2026-05) | 31% | +28% | 137 | 11% | n/a |
+| trx_t8_336 | BTC | 27% | +251% | 41 | 30% | +0% |
+|  | ETH | 21% | +168% | 39 | 48% | +6% |
+|  | SOL | 20% | +414% | 54 | 58% | +9% |
+|  | XRP | 19% | +16% | 53 | 74% | -7% |
+|  | XAUUSD (to 2026-05) | 30% | +96% | 20 | 17% | n/a |
 
 Buy and hold over the same period: BTC +182%, ETH +21%, SOL +481%, XRP +130%; last 12 months -49% to -62%.
 
@@ -53,3 +63,6 @@ Both have smaller returns but much smaller drawdowns (7-23%) than the first thre
 nnfx_uo_sma was tuned on ETH 4h (ETH result is in-sample); the only one in batch 5 positive on all 4 coins over
 the last 12 months. faber_mm200 (price vs 200-bar average) was designed on BTC 4h (BTC result is in-sample).
 Both are long-only in practice and made no trades from mid-October to 2026-12-15 (falling market).
+ma_trend_ema100 (batch 6, designed on BTC 4h, BTC in-sample) had the smallest last-12-month drawdowns (5-9%).
+trx_t8_336 was designed on BTC 1h (BTC in-sample); XRP is weak (+16%, 74% drawdown). Both are long-only and
+nearly idle from 2026-11-01 to 2026-12-16 (MA Trend: one small loss per coin; TRX: no trades).

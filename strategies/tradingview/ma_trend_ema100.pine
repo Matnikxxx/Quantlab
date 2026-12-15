@@ -1,0 +1,21 @@
+// Source: public trader.dev strategy "MA Trend EMA100 BTC 4h" (id 01M497112DYVYQY335R6ADGW4V), copied unchanged 2026-12-16.
+// Paper research only. Not financial advice.
+//@version=6
+strategy("MA Trend EMA100 BTC 4h", overlay=true, pyramiding=1, process_orders_on_close=true, commission_type=strategy.commission.percent, commission_value=0.05, initial_capital=10000, default_qty_type=strategy.percent_of_equity, default_qty_value=100, margin_long=100, margin_short=100)
+startTs = 1585180800000
+closeTs = 1739404800000
+up = close > ta.ema(close, 100)
+dn = close < ta.ema(close, 100)
+var bool inTrend = false
+if up
+    inTrend := true
+if dn
+    inTrend := false
+enterL = inTrend and not inTrend[1] and time >= startTs
+exitL = not inTrend and inTrend[1]
+if enterL
+    strategy.entry("L", strategy.long)
+if exitL
+    strategy.close("L")
+if time >= closeTs
+    strategy.close("L")
