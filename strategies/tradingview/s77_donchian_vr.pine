@@ -1,0 +1,41 @@
+// Source: public trader.dev strategy "S77 Donchian + Variance-Ratio + Regime 4h" (id 01M4N6ZZRDNBX16Z42K1VSBXFY), copied unchanged 2026-12-17.
+// Paper research only. Not financial advice.
+//@version=6
+// S77 Donchian + Variance-Ratio + Regime 4h. BTCUSD 4h. Donchian(20)+EMA200 breakouts only when VR(6) over 360 bars < 1 (Lo-MacKinlay; choppy base), calm-vol gate, bear-only shorts.
+// Initial stop 2*ATR(14), chandelier trail 4*ATR(14). Risk 1% of equity per trade.
+strategy("S77 Donchian + Variance-Ratio + Regime 4h", overlay=true, pyramiding=1, process_orders_on_close=true, commission_type=strategy.commission.percent, commission_value=0.05, initial_capital=10000, default_qty_type=strategy.percent_of_equity, default_qty_value=100, margin_long=100, margin_short=100)
+
+riskPct = input.float(1.0, "Risk %")
+e = ta.ema(close, 200)
+s = ta.sma(close, 1200)
+a = ta.atr(14)
+calm = ta.percentrank(ta.stdev(ta.roc(close, 1), 180), 2190) <= 60
+up = ta.highest(high, 20)[1]
+dn = ta.lowest(low, 20)[1]
+r1 = math.log(close / close[1])
+r6 = math.log(close / close[6])
+vr = math.pow(ta.stdev(r6, 360), 2) / (6 * math.pow(ta.stdev(r1, 360), 2))
+longEntry = close > up and close > e and vr < 1 and calm
+shortEntry = close < dn and close < e and vr < 1 and calm and close < s
+q = math.min((strategy.equity * riskPct / 100) / (2 * a), strategy.equity * 0.98 / close)
+var float longStop = na
+var float shortStop = na
+var float bestHigh = na
+var float bestLow = na
+if longEntry and strategy.position_size <= 0
+    strategy.entry("L", strategy.long, qty=q)
+    longStop := close - 2 * a
+    bestHigh := high
+else if shortEntry and strategy.position_size >= 0
+    strategy.entry("S", strategy.short, qty=q)
+    shortStop := close + 2 * a
+    bestLow := low
+else
+    if strategy.position_size > 0
+        bestHigh := math.max(bestHigh, high)
+        longStop := math.max(longStop, bestHigh - 4 * a)
+    if strategy.position_size < 0
+        bestLow := math.min(bestLow, low)
+        shortStop := math.min(shortStop, bestLow + 4 * a)
+strategy.exit("LX", from_entry="L", stop=longStop)
+strategy.exit("SX", from_entry="S", stop=shortStop)

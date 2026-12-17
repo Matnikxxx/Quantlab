@@ -50,6 +50,14 @@ not approved for paper trading. As written they risk the whole account per trade
 |  | SOL | 20% | +414% | 54 | 58% | +9% |
 |  | XRP | 19% | +16% | 53 | 74% | -7% |
 |  | XAUUSD (to 2026-05) | 30% | +96% | 20 | 17% | n/a |
+| s77_donchian_vr | BTC | 39% | +103% | 61 | 8% | +28% |
+|  | ETH | 50% | +85% | 44 | 7% | +39% |
+|  | SOL | 34% | +52% | 79 | 10% | +18% |
+|  | XRP | 33% | +28% | 95 | 17% | +22% |
+| s76_keltner_volume | BTC | 41% | +119% | 64 | 8% | +28% |
+|  | ETH | 38% | +49% | 64 | 11% | +17% |
+|  | SOL | 36% | +48% | 73 | 8% | +7% |
+|  | XRP | 29% | +33% | 73 | 15% | +23% |
 
 Buy and hold over the same period: BTC +182%, ETH +21%, SOL +481%, XRP +130%; last 12 months -49% to -62%.
 
@@ -69,3 +77,6 @@ Feb 2025, including the small last-12-month drawdowns, are not real trend trades
 before the cutoff. backtester/ has a version without the cutoff (ma_trend_ema100_nocutoff).
 trx_t8_336 was designed on BTC 1h (BTC in-sample); XRP is weak (+16%, 74% drawdown). Both are long-only and
 nearly idle from 2026-11-01 to 2026-12-16 (MA Trend: one small loss per coin; TRX: no trades).
+s77_donchian_vr and s76_keltner_volume (batch 7) trade long AND short and risk 1% of equity per trade. Their rows come
+from the free backtester (backtester/, OKX 4h, 2023-01-01 to 2026-12-16), not trader.dev. Both made money on the long
+and the short side on all 4 coins and stayed positive in the Oct-Dec 2026 downtrend. Designed on BTC 4h (in-sample).

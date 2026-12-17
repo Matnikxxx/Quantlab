@@ -1,0 +1,48 @@
+// Source: public trader.dev strategy "S76 Keltner + Volume + Regime 4h" (id 01M4N6PHEJJQMCQ2C517TB1S9X), copied unchanged 2026-12-17.
+// Paper research only. Not financial advice.
+//@version=6
+// S76: Keltner breakout + volume confirmation + regime layer. BTCUSD 4h.
+// Keltner: mid = EMA(close, 20), upper/lower = mid +/- 2.0 * ATR(10).
+// Long : close crosses above the upper band, volume > 1.5 x SMA(volume, 20) of the prior bars, close > EMA200,
+//        30-day realized vol (stdev of 4h % returns, 180 bars) <= 60th percentile of the trailing 2190 bars (calm regime).
+// Short: close crosses below the lower band, same volume rule, close < EMA200, calm, close < SMA(1200) (~daily SMA200).
+// Initial stop 2*ATR(14), chandelier trail 4*ATR(14). Risk 1% of equity per trade.
+strategy("S76 Keltner + Volume + Regime 4h", overlay=true, pyramiding=1, process_orders_on_close=true, commission_type=strategy.commission.percent, commission_value=0.05, initial_capital=10000, default_qty_type=strategy.percent_of_equity, default_qty_value=100, margin_long=100, margin_short=100)
+
+riskPct = input.float(1.0, "Risk %")
+kMult = input.float(2.0, "Keltner ATR multiple")
+rvMin = input.float(1.5, "Min relative volume")
+maxPct = input.float(60, "Max vol percentile")
+mid = ta.ema(close, 20)
+a10 = ta.atr(10)
+ku = mid + kMult * a10
+kl = mid - kMult * a10
+e = ta.ema(close, 200)
+s = ta.sma(close, 1200)
+a = ta.atr(14)
+rvol = volume / ta.sma(volume, 20)[1]
+calm = ta.percentrank(ta.stdev(ta.roc(close, 1), 180), 2190) <= maxPct
+longEntry = close > ku and close[1] <= ku[1] and rvol > rvMin and close > e and calm
+shortEntry = close < kl and close[1] >= kl[1] and rvol > rvMin and close < e and calm and close < s
+q = math.min((strategy.equity * riskPct / 100) / (2 * a), strategy.equity * 0.98 / close)
+var float longStop = na
+var float shortStop = na
+var float bestHigh = na
+var float bestLow = na
+if longEntry and strategy.position_size <= 0
+    strategy.entry("L", strategy.long, qty=q)
+    longStop := close - 2 * a
+    bestHigh := high
+else if shortEntry and strategy.position_size >= 0
+    strategy.entry("S", strategy.short, qty=q)
+    shortStop := close + 2 * a
+    bestLow := low
+else
+    if strategy.position_size > 0
+        bestHigh := math.max(bestHigh, high)
+        longStop := math.max(longStop, bestHigh - 4 * a)
+    if strategy.position_size < 0
+        bestLow := math.min(bestLow, low)
+        shortStop := math.min(shortStop, bestLow + 4 * a)
+strategy.exit("LX", from_entry="L", stop=longStop)
+strategy.exit("SX", from_entry="S", stop=shortStop)
