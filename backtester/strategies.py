@@ -3,7 +3,7 @@ indicators and returns `step(eng, i)`, run once per closed bar. Keep each port l
 import bisect
 import math
 
-from engine import atr, ema, rolling_sum, sma, stdev
+from engine import atr, ema, rma, rolling_sum, sma, stdev, true_range
 
 
 def cross_over(a, b, i):
@@ -427,8 +427,164 @@ def a_disp_displacement(bars):
     return step
 
 
-for _f in (s77_donchian_vr, s76_keltner_volume):
+def adx(h, l, c, n=14):
+    """Pine ta.dmi(n, n) ADX: Wilder-smoothed directional movement."""
+    tr = [None] + true_range(h, l, c)[1:]          # Pine ta.tr is na on the first bar
+    pdm, mdm = [None], [None]
+    for i in range(1, len(c)):
+        up, dn = h[i] - h[i - 1], l[i - 1] - l[i]
+        pdm.append(up if up > dn and up > 0 else 0.0)
+        mdm.append(dn if dn > up and dn > 0 else 0.0)
+    t, p, m = rma(tr, n), rma(pdm, n), rma(mdm, n)
+    dx = [None] * len(c)
+    for i in range(len(c)):
+        if None not in (t[i], p[i], m[i]) and t[i] > 0:
+            pi, mi = 100 * p[i] / t[i], 100 * m[i] / t[i]
+            dx[i] = abs(pi - mi) / (pi + mi if pi + mi else 1)
+    return [None if v is None else 100 * v for v in rma(dx, n)]
+
+
+def _bands(mid, w, k):
+    up = [None if None in (m, x) else m + k * x for m, x in zip(mid, w)]
+    return up, [None if None in (m, x) else m - k * x for m, x in zip(mid, w)]
+
+
+def _cross_bands(bars, mid, width, k, long_ok, short_ok):
+    """Close crosses the upper (long) / lower (short) band, then the _regime_breakout body."""
+    c = bars["c"]
+    up, dn = _bands(mid, width, k)
+    ok = lambda i: i > 0 and None not in (up[i], up[i - 1])
+    return _regime_breakout(bars, lambda i: ok(i) and c[i] > up[i] and c[i - 1] <= up[i - 1] and long_ok(i),
+                            lambda i: ok(i) and c[i] < dn[i] and c[i - 1] >= dn[i - 1] and short_ok(i))
+
+
+def _donchian(bars, long_ok, short_ok):
+    """Close beyond the prior 20-bar high (long) / low (short), then the _regime_breakout body."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    up, dn = prev_extreme(h, 20, max), prev_extreme(l, 20, min)
+    return _regime_breakout(bars, lambda i: up[i] is not None and c[i] > up[i] and long_ok(i),
+                            lambda i: dn[i] is not None and c[i] < dn[i] and short_ok(i))
+
+
+def _trend(c):
+    """EMA200 side and the ~daily SMA200 bear filter shared by the regime family."""
+    e, s = ema(c, 200), sma(c, 1200)
+    above = lambda i: e[i] is not None and c[i] > e[i]
+    below = lambda i: e[i] is not None and c[i] < e[i]
+    bear = lambda i: s[i] is not None and c[i] < s[i]
+    return above, below, bear
+
+
+def s72_keltner_adx(bars):
+    """S72: Keltner(EMA20, 2.5xATR10) cross out of a non-trending market (prior-bar ADX < 30), EMA200 side."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    above, below, _ = _trend(c)
+    ax = adx(h, l, c)
+    sq = lambda i: ax[i - 1] is not None and ax[i - 1] < 30
+    return _cross_bands(bars, ema(c, 20), atr(h, l, c, 10), 2.5, lambda i: sq(i) and above(i), lambda i: sq(i) and below(i))
+
+
+def s78_bollinger_regime(bars):
+    """S78: Bollinger(SMA20, 2.5 stdev) cross, EMA200 side, calm volatility; shorts below SMA1200."""
+    c = bars["c"]
+    above, below, bear = _trend(c)
+    calm = _calm(c)
+    return _cross_bands(bars, sma(c, 20), stdev(c, 20), 2.5, lambda i: above(i) and calm[i],
+                        lambda i: below(i) and calm[i] and bear(i))
+
+
+def s70_keltner_regime(bars):
+    """S70: Keltner(EMA20, 2.5xATR10) cross, EMA200 side, calm volatility; shorts below SMA1200."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    above, below, bear = _trend(c)
+    calm = _calm(c)
+    return _cross_bands(bars, ema(c, 20), atr(h, l, c, 10), 2.5, lambda i: above(i) and calm[i],
+                        lambda i: below(i) and calm[i] and bear(i))
+
+
+def s69_donchian_strong_close(bars):
+    """S69: Donchian(20) breakout closing in the top (bottom) 25% of the bar, EMA200, calm; shorts below SMA1200."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    above, below, bear = _trend(c)
+    calm = _calm(c)
+    clv = [(c[i] - l[i]) / (h[i] - l[i]) if h[i] > l[i] else 0.5 for i in range(len(c))]
+    return _donchian(bars, lambda i: above(i) and clv[i] >= 0.75 and calm[i],
+                     lambda i: below(i) and clv[i] <= 0.25 and calm[i] and bear(i))
+
+
+def s68_adx_donchian(bars):
+    """S68: Donchian(20) breakout out of a range (prior-bar ADX < 25), EMA200, calm; shorts below SMA1200."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    above, below, bear = _trend(c)
+    calm, ax = _calm(c), adx(h, l, c)
+    sq = lambda i: i > 0 and ax[i - 1] is not None and ax[i - 1] < 25
+    return _donchian(bars, lambda i: sq(i) and above(i) and calm[i], lambda i: sq(i) and below(i) and calm[i] and bear(i))
+
+
+def s67_donchian_vov(bars):
+    """S67: Donchian(20) breakout, EMA200, calm, vol-of-vol rank >= 30; shorts below SMA1200."""
+    c = bars["c"]
+    above, below, bear = _trend(c)
+    calm = _calm(c)
+    roc1 = [None] + [100 * (c[i] - c[i - 1]) / c[i - 1] for i in range(1, len(c))]
+    v = stdev(roc1, 180)
+    sv, mv = stdev(v, 180), sma(v, 180)
+    vov = [None if None in (x, y) or y == 0 else x / y for x, y in zip(sv, mv)]
+    vok = [r is not None and r >= 30 for r in percentrank(vov, 2190)]
+    return _donchian(bars, lambda i: above(i) and calm[i] and vok[i], lambda i: below(i) and calm[i] and vok[i] and bear(i))
+
+
+def s65_liquidity_donchian(bars):
+    """S65: Donchian(20) breakout, EMA200, Amihud illiquidity rank <= 70 (liquid market); shorts below SMA1200."""
+    c, v = bars["c"], bars["v"]
+    above, below, bear = _trend(c)
+    il = [None] + [abs(100 * (c[i] - c[i - 1]) / c[i - 1]) / max(c[i] * v[i], 1.0) for i in range(1, len(c))]
+    liq = [r is not None and r <= 70 for r in percentrank(sma(il, 180), 2190)]
+    return _donchian(bars, lambda i: above(i) and liq[i], lambda i: below(i) and liq[i] and bear(i))
+
+
+def s46_turtle_skip(bars):
+    """S46: Donchian 20 entry / 10 exit with EMA200 side; skips signals for 60 bars after a winning trade.
+    2xATR initial stop, then the 10-bar channel trails it; 1% risk per trade."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    up, dn = prev_extreme(h, 20, max), prev_extreme(l, 20, min)
+    xl, xh = prev_extreme(l, 10, min), prev_extreme(h, 10, max)
+    e, a = ema(c, 200), atr(h, l, c, 14)
+    st = {"prev": 0.0, "np_before": 0.0, "win": False, "exit_i": None, "sl": None, "ss": None}
+
+    def step(eng, i):
+        pos = eng.position
+        net = sum(t["profit"] for t in eng.trades)
+        if st["prev"] != 0 and pos == 0:
+            st["win"], st["exit_i"] = net > st["np_before"], i
+        if pos == 0:
+            st["np_before"] = net
+        st["prev"] = pos
+        if None in (up[i], xl[i], e[i], a[i]):
+            return
+        recent = st["win"] and st["exit_i"] is not None and i - st["exit_i"] < 60
+        q = risk_qty(eng, c[i], 2 * a[i])
+        if not recent and pos == 0 and c[i] > up[i] and c[i] > e[i]:
+            eng.entry(1, q)
+            st["sl"] = c[i] - 2 * a[i]
+        if not recent and pos == 0 and c[i] < dn[i] and c[i] < e[i]:
+            eng.entry(-1, q)
+            st["ss"] = c[i] + 2 * a[i]
+        if pos > 0:
+            st["sl"] = max(xl[i] if st["sl"] is None else st["sl"], xl[i])
+            eng.exit(stop=st["sl"], direction=1)
+        if pos < 0:
+            st["ss"] = min(xh[i] if st["ss"] is None else st["ss"], xh[i])
+            eng.exit(stop=st["ss"], direction=-1)
+    return step
+
+
+for _f in (s77_donchian_vr, s76_keltner_volume, s78_bollinger_regime, s70_keltner_regime, s69_donchian_strong_close,
+           s68_adx_donchian, s65_liquidity_donchian):
     _f.warmup = 2700                 # SMA1200 and a 2190-bar volatility rank need ~2400 bars of history
+s67_donchian_vov.warmup = 2900       # vol-of-vol adds another 180 bars before its 2190-bar rank
 LONG_SHORT = [s29_donchian_ensemble, s27_trend_quality, s22_momentum_tstat, s17_macd_trend, s77_donchian_vr,
-              s76_keltner_volume, f69_vwap_z, a_disp_displacement]
+              s76_keltner_volume, f69_vwap_z, a_disp_displacement, s72_keltner_adx, s78_bollinger_regime,
+              s70_keltner_regime, s69_donchian_strong_close, s68_adx_donchian, s67_donchian_vov,
+              s65_liquidity_donchian, s46_turtle_skip]
 STRATEGIES.update({f.__name__: f for f in LONG_SHORT})
