@@ -58,6 +58,14 @@ not approved for paper trading. As written they risk the whole account per trade
 |  | ETH | 38% | +49% | 64 | 11% | +17% |
 |  | SOL | 36% | +48% | 73 | 8% | +7% |
 |  | XRP | 29% | +33% | 73 | 15% | +23% |
+| s72_keltner_adx | BTC | 39% | +43% | 71 | 8% | +11% |
+|  | ETH | 36% | +39% | 72 | 9% | +11% |
+|  | SOL | 37% | +22% | 62 | 11% | +12% |
+|  | XRP | 33% | +16% | 69 | 13% | +20% |
+| s78_bollinger_regime | BTC | 39% | +108% | 75 | 12% | +10% |
+|  | ETH | 39% | +78% | 76 | 9% | +24% |
+|  | SOL | 37% | +61% | 78 | 11% | +12% |
+|  | XRP | 37% | +26% | 94 | 13% | +23% |
 
 Buy and hold over the same period: BTC +182%, ETH +21%, SOL +481%, XRP +130%; last 12 months -49% to -62%.
 
@@ -80,3 +88,7 @@ nearly idle from 2026-11-01 to 2026-12-16 (MA Trend: one small loss per coin; TR
 s77_donchian_vr and s76_keltner_volume (batch 7) trade long AND short and risk 1% of equity per trade. Their rows come
 from the free backtester (backtester/, OKX 4h, 2023-01-01 to 2026-12-16), not trader.dev. Both made money on the long
 and the short side on all 4 coins and stayed positive in the Oct-Dec 2026 downtrend. Designed on BTC 4h (in-sample).
+s72_keltner_adx and s78_bollinger_regime (batch 8) are the same family: long AND short, 1% risk, free-backtester rows
+(OKX 4h, 2023-01-01 to 2026-12-18). Both made money on the long and the short side on all 4 coins. S72 has the most
+balanced sides (shorts +5% to +15%) but small returns; S78's shorts are near break-even on SOL (+1.2%) and XRP (+0.3%).
+Both designed on BTC 4h (in-sample). Hand-off files: s72_keltner_adx_forward_test.md, s78_bollinger_regime_forward_test.md.

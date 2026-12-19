@@ -1,0 +1,40 @@
+// Source: public trader.dev strategy "S78 Bollinger Breakout + Regime 4h" (id 01M4N6ZX0ZCZJ05JAY5AF0009X), copied unchanged 2026-12-19.
+// Paper research only. Not financial advice.
+//@version=6
+// S78 Bollinger Breakout + Regime 4h. BTCUSD 4h. Close crosses SMA(20) +/- 2.5*stdev(20), EMA200 side, calm-vol gate (<=60th pct of 1y), shorts only below SMA1200.
+// Initial stop 2*ATR(14), chandelier trail 4*ATR(14). Risk 1% of equity per trade.
+strategy("S78 Bollinger Breakout + Regime 4h", overlay=true, pyramiding=1, process_orders_on_close=true, commission_type=strategy.commission.percent, commission_value=0.05, initial_capital=10000, default_qty_type=strategy.percent_of_equity, default_qty_value=100, margin_long=100, margin_short=100)
+
+riskPct = input.float(1.0, "Risk %")
+e = ta.ema(close, 200)
+s = ta.sma(close, 1200)
+a = ta.atr(14)
+calm = ta.percentrank(ta.stdev(ta.roc(close, 1), 180), 2190) <= 60
+mid = ta.sma(close, 20)
+sd = ta.stdev(close, 20)
+bu = mid + 2.5 * sd
+bl = mid - 2.5 * sd
+longEntry = close > bu and close[1] <= bu[1] and close > e and calm
+shortEntry = close < bl and close[1] >= bl[1] and close < e and calm and close < s
+q = math.min((strategy.equity * riskPct / 100) / (2 * a), strategy.equity * 0.98 / close)
+var float longStop = na
+var float shortStop = na
+var float bestHigh = na
+var float bestLow = na
+if longEntry and strategy.position_size <= 0
+    strategy.entry("L", strategy.long, qty=q)
+    longStop := close - 2 * a
+    bestHigh := high
+else if shortEntry and strategy.position_size >= 0
+    strategy.entry("S", strategy.short, qty=q)
+    shortStop := close + 2 * a
+    bestLow := low
+else
+    if strategy.position_size > 0
+        bestHigh := math.max(bestHigh, high)
+        longStop := math.max(longStop, bestHigh - 4 * a)
+    if strategy.position_size < 0
+        bestLow := math.min(bestLow, low)
+        shortStop := math.min(shortStop, bestLow + 4 * a)
+strategy.exit("LX", from_entry="L", stop=longStop)
+strategy.exit("SX", from_entry="S", stop=shortStop)
