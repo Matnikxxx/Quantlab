@@ -427,8 +427,8 @@ def a_disp_displacement(bars):
     return step
 
 
-def adx(h, l, c, n=14):
-    """Pine ta.dmi(n, n) ADX: Wilder-smoothed directional movement."""
+def dmi(h, l, c, n=14):
+    """Pine ta.dmi(n, n): (+DI, -DI, ADX), Wilder-smoothed directional movement."""
     tr = [None] + true_range(h, l, c)[1:]          # Pine ta.tr is na on the first bar
     pdm, mdm = [None], [None]
     for i in range(1, len(c)):
@@ -436,12 +436,16 @@ def adx(h, l, c, n=14):
         pdm.append(up if up > dn and up > 0 else 0.0)
         mdm.append(dn if dn > up and dn > 0 else 0.0)
     t, p, m = rma(tr, n), rma(pdm, n), rma(mdm, n)
-    dx = [None] * len(c)
+    dip, dim, dx = [None] * len(c), [None] * len(c), [None] * len(c)
     for i in range(len(c)):
         if None not in (t[i], p[i], m[i]) and t[i] > 0:
-            pi, mi = 100 * p[i] / t[i], 100 * m[i] / t[i]
-            dx[i] = abs(pi - mi) / (pi + mi if pi + mi else 1)
-    return [None if v is None else 100 * v for v in rma(dx, n)]
+            dip[i], dim[i] = 100 * p[i] / t[i], 100 * m[i] / t[i]
+            dx[i] = abs(dip[i] - dim[i]) / (dip[i] + dim[i] if dip[i] + dim[i] else 1)
+    return dip, dim, [None if v is None else 100 * v for v in rma(dx, n)]
+
+
+def adx(h, l, c, n=14):
+    return dmi(h, l, c, n)[2]
 
 
 def _bands(mid, w, k):
@@ -579,6 +583,195 @@ def s46_turtle_skip(bars):
     return step
 
 
+def kc(h, l, c, n, k):
+    """Pine ta.kc(close, n, k): EMA(close) +/- k * EMA(true range)."""
+    mid = ema(c, n)
+    up, dn = _bands(mid, ema(true_range(h, l, c), n), k)
+    return mid, up, dn
+
+
+def _crossed(x, y, i, above=True):
+    """Pine ta.crossover (above) / ta.crossunder of series x over series y at bar i."""
+    if i < 1 or None in (x[i], y[i], x[i - 1], y[i - 1]):
+        return False
+    return x[i] > y[i] and x[i - 1] <= y[i - 1] if above else x[i] < y[i] and x[i - 1] >= y[i - 1]
+
+
+def _flat_trail_mid(bars, mid, long_sig, short_sig):
+    """S23/S32/S35 body: entries only when flat at 1% risk to a 2xATR stop, trail 3xATR behind the close
+    (only tightens), close at market when the close crosses back through the mid line."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    a = atr(h, l, c, 14)
+    st = {"tl": None, "ts": None}
+
+    def step(eng, i):
+        pos = eng.position
+        if a[i] is None or mid[i] is None:
+            return
+        q = risk_qty(eng, c[i], 2 * a[i])
+        if pos == 0 and long_sig(i):
+            eng.entry(1, q)
+            st["tl"] = c[i] - 2 * a[i]
+        if pos == 0 and short_sig(i):
+            eng.entry(-1, q)
+            st["ts"] = c[i] + 2 * a[i]
+        if pos > 0:
+            st["tl"] = max(st["tl"], c[i] - 3 * a[i])
+            eng.exit(stop=st["tl"], direction=1)
+            if c[i] < mid[i]:
+                eng.close()
+        if pos < 0:
+            st["ts"] = min(st["ts"], c[i] + 3 * a[i])
+            eng.exit(stop=st["ts"], direction=-1)
+            if c[i] > mid[i]:
+                eng.close()
+    return step
+
+
+def s23_keltner_adx_rising(bars):
+    """S23: Keltner(20, 2) cross with ADX rising (ADX > ADX 3 bars ago) and DI agreeing; exit on trail or mid."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    mid, up, dn = kc(h, l, c, 20, 2.0)
+    dp, dm, ax = dmi(h, l, c)
+    ok = lambda i: i >= 3 and None not in (ax[i], ax[i - 3]) and ax[i] > ax[i - 3]
+    return _flat_trail_mid(bars, mid, lambda i: _crossed(c, up, i) and ok(i) and dp[i] > dm[i],
+                           lambda i: _crossed(c, dn, i, False) and ok(i) and dm[i] > dp[i])
+
+
+def s32_keltner_adx_volume(bars):
+    """S32: S23 plus volume > 1.2 x SMA20(volume)."""
+    h, l, c, v = bars["h"], bars["l"], bars["c"], bars["v"]
+    mid, up, dn = kc(h, l, c, 20, 2.0)
+    dp, dm, ax = dmi(h, l, c)
+    vs = sma(v, 20)
+    ok = lambda i: (i >= 3 and None not in (ax[i], ax[i - 3], vs[i]) and ax[i] > ax[i - 3]
+                    and v[i] > vs[i] * 1.2)
+    return _flat_trail_mid(bars, mid, lambda i: _crossed(c, up, i) and ok(i) and dp[i] > dm[i],
+                           lambda i: _crossed(c, dn, i, False) and ok(i) and dm[i] > dp[i])
+
+
+def s35_bbw_expansion(bars):
+    """S35: Bollinger(20, 2) width was in its bottom 30% (120-bar rank) in the last 10 bars and is now widening
+    for 2 bars; close outside the band on the EMA100 side."""
+    c = bars["c"]
+    mid, sd, e = sma(c, 20), stdev(c, 20), ema(c, 100)
+    up, dn = _bands(mid, sd, 2.0)
+    bbw = [None if None in (m, x) or m == 0 else 400 * x / m for m, x in zip(mid, sd)]
+    rk = percentrank(bbw, 120)
+    tight = [i >= 10 and None not in rk[i - 10:i] and min(rk[i - 10:i]) < 30 for i in range(len(c))]
+    ok = lambda i: (tight[i] and None not in (bbw[i], bbw[i - 1], bbw[i - 2], e[i])
+                    and bbw[i] > bbw[i - 1] > bbw[i - 2])
+    return _flat_trail_mid(bars, mid, lambda i: ok(i) and c[i] > up[i] and c[i] > e[i],
+                           lambda i: ok(i) and c[i] < dn[i] and c[i] < e[i])
+
+
+def _donchian_20_10(bars, long_ok, short_ok):
+    """S21/S34/S41 body: Donchian 20 entry with EMA200 side, only when flat; 2xATR initial stop, then the
+    10-bar channel trails it; 1% risk per trade."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    up, dn = prev_extreme(h, 20, max), prev_extreme(l, 20, min)
+    xl, xh = prev_extreme(l, 10, min), prev_extreme(h, 10, max)
+    e, a = ema(c, 200), atr(h, l, c, 14)
+    st = {"sl": None, "ss": None}
+
+    def step(eng, i):
+        pos = eng.position
+        if None in (up[i], e[i], a[i]):
+            return
+        q = risk_qty(eng, c[i], 2 * a[i])
+        if pos == 0 and c[i] > up[i] and c[i] > e[i] and long_ok(i):
+            eng.entry(1, q)
+            st["sl"] = c[i] - 2 * a[i]
+        if pos == 0 and c[i] < dn[i] and c[i] < e[i] and short_ok(i):
+            eng.entry(-1, q)
+            st["ss"] = c[i] + 2 * a[i]
+        if pos > 0:
+            st["sl"] = max(xl[i] if st["sl"] is None else st["sl"], xl[i])
+            eng.exit(stop=st["sl"], direction=1)
+        if pos < 0:
+            st["ss"] = min(xh[i] if st["ss"] is None else st["ss"], xh[i])
+            eng.exit(stop=st["ss"], direction=-1)
+    return step
+
+
+def s21_donchian_weekday(bars):
+    """S21: Donchian 20/10 with EMA200; no entries on Saturday or Sunday (UTC, bar open time)."""
+    wd = [1 <= (t // 86400000 + 4) % 7 <= 5 for t in bars["t"]]
+    return _donchian_20_10(bars, lambda i: wd[i], lambda i: wd[i])
+
+
+def s34_donchian_volume(bars):
+    """S34: Donchian 20/10 with EMA200; volume > 1.2 x SMA20(volume)."""
+    v = bars["v"]
+    vs = sma(v, 20)
+    ok = lambda i: vs[i] is not None and v[i] > vs[i] * 1.2
+    return _donchian_20_10(bars, ok, ok)
+
+
+def s41_donchian_conviction(bars):
+    """S41: Donchian 20/10 with EMA200; breakout bar closes in its top (bottom) 25%."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    p = [(c[i] - l[i]) / (h[i] - l[i]) if h[i] > l[i] else 0.5 for i in range(len(c))]
+    return _donchian_20_10(bars, lambda i: p[i] > 0.75, lambda i: p[i] < 0.25)
+
+
+def f155_roc_thrust(bars):
+    """F155: ROC(20) crosses above its prior 120-bar high while positive and above EMA200 (long), mirror for
+    short; 50% of equity, 2xATR stop and 3xATR target set at entry. Flat-only entries."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    roc = [None] * 20 + [100 * (c[i] - c[i - 20]) / c[i - 20] for i in range(20, len(c))]
+    rv = [x for x in roc if x is not None]
+    k = len(roc) - len(rv)
+    hi = [None] * k + prev_extreme(rv, 120, max)
+    lo = [None] * k + prev_extreme(rv, 120, min)
+    e, a = ema(c, 200), atr(h, l, c, 14)
+
+    def step(eng, i):
+        if eng.position != 0 or None in (a[i], e[i], hi[i]):
+            return
+        q = eng.equity(c[i]) * 0.5 / c[i]
+        if _crossed(roc, hi, i) and roc[i] > 0 and c[i] > e[i]:
+            eng.entry(1, q)
+            eng.exit(stop=c[i] - 2 * a[i], limit=c[i] + 3 * a[i])
+        elif _crossed(roc, lo, i, False) and roc[i] < 0 and c[i] < e[i]:
+            eng.entry(-1, q)
+            eng.exit(stop=c[i] + 2 * a[i], limit=c[i] - 3 * a[i])
+    return step
+
+
+def s3_c8_keltner_trend(bars):
+    """S3 C8: Keltner(20, 2.25) cross with ADX > 20, DI agreeing and EMA300 side; 3xATR trailing stop only
+    (behind the close, only tightens); 1% risk to the stop."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    a = atr(h, l, c, 14)
+    _, up, dn = kc(h, l, c, 20, 2.25)
+    dp, dm, ax = dmi(h, l, c)
+    e = ema(c, 300)
+    st = {"ls": None, "ss": None}
+
+    def step(eng, i):
+        pos = eng.position
+        if None in (a[i], ax[i], e[i]):
+            return
+        d = 3 * a[i]
+        q = risk_qty(eng, c[i], d)
+        if pos > 0:
+            st["ls"] = max(c[i] - d if st["ls"] is None else st["ls"], c[i] - d)
+            eng.exit(stop=st["ls"], direction=1)
+        if pos < 0:
+            st["ss"] = min(c[i] + d if st["ss"] is None else st["ss"], c[i] + d)
+            eng.exit(stop=st["ss"], direction=-1)
+        if pos == 0 and _crossed(c, up, i) and ax[i] > 20 and dp[i] > dm[i] and c[i] > e[i]:
+            st["ls"] = c[i] - d
+            eng.entry(1, q)
+            eng.exit(stop=st["ls"], direction=1)
+        if pos == 0 and _crossed(c, dn, i, False) and ax[i] > 20 and dm[i] > dp[i] and c[i] < e[i]:
+            st["ss"] = c[i] + d
+            eng.entry(-1, q)
+            eng.exit(stop=st["ss"], direction=-1)
+    return step
+
+
 for _f in (s77_donchian_vr, s76_keltner_volume, s78_bollinger_regime, s70_keltner_regime, s69_donchian_strong_close,
            s68_adx_donchian, s65_liquidity_donchian):
     _f.warmup = 2700                 # SMA1200 and a 2190-bar volatility rank need ~2400 bars of history
@@ -586,5 +779,7 @@ s67_donchian_vov.warmup = 2900       # vol-of-vol adds another 180 bars before i
 LONG_SHORT = [s29_donchian_ensemble, s27_trend_quality, s22_momentum_tstat, s17_macd_trend, s77_donchian_vr,
               s76_keltner_volume, f69_vwap_z, a_disp_displacement, s72_keltner_adx, s78_bollinger_regime,
               s70_keltner_regime, s69_donchian_strong_close, s68_adx_donchian, s67_donchian_vov,
-              s65_liquidity_donchian, s46_turtle_skip]
+              s65_liquidity_donchian, s46_turtle_skip, s23_keltner_adx_rising, s32_keltner_adx_volume,
+              s35_bbw_expansion, s21_donchian_weekday, s34_donchian_volume, s41_donchian_conviction,
+              f155_roc_thrust, s3_c8_keltner_trend]
 STRATEGIES.update({f.__name__: f for f in LONG_SHORT})
