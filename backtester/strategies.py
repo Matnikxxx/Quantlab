@@ -772,6 +772,260 @@ def s3_c8_keltner_trend(bars):
     return step
 
 
+def adx_trend(bars):
+    """adx_trend: ADX(10) > 35 with DI agreeing and EMA50 side, flat-only, 100% equity; stop and target
+    2 x current ATR(14) from the entry price, re-set every bar."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    a, e = atr(h, l, c, 14), ema(c, 50)
+    dp, dm, ax = dmi(h, l, c, 10)
+
+    def step(eng, i):
+        pos = eng.position
+        if None in (ax[i], e[i]):
+            return
+        if ax[i] > 35 and dp[i] > dm[i] and c[i] > e[i] and pos == 0:
+            eng.entry(1)
+        if ax[i] > 35 and dm[i] > dp[i] and c[i] < e[i] and pos == 0:
+            eng.entry(-1)
+        if pos > 0:
+            eng.exit(stop=eng.entry_px - 2 * a[i], limit=eng.entry_px + 2 * a[i], direction=1)
+        if pos < 0:
+            eng.exit(stop=eng.entry_px + 2 * a[i], limit=eng.entry_px - 2 * a[i], direction=-1)
+    return step
+
+
+def supertrend(h, l, c, factor, n):
+    """Pine ta.supertrend(factor, n) direction: -1 = up trend, 1 = down trend."""
+    a = atr(h, l, c, n)
+    d, ub, lb = [None] * len(c), None, None
+    for i in range(len(c)):
+        if a[i] is None:
+            continue
+        hl2 = (h[i] + l[i]) / 2
+        up, lo = hl2 + factor * a[i], hl2 - factor * a[i]
+        if lb is not None:
+            lo = lo if lo > lb or c[i - 1] < lb else lb
+            up = up if up < ub or c[i - 1] > ub else ub
+        if d[i - 1] is None:
+            d[i] = 1
+        elif d[i - 1] == 1:                       # previous line was the upper band
+            d[i] = -1 if c[i] > up else 1
+        else:
+            d[i] = 1 if c[i] < lo else -1
+        ub, lb = up, lo
+    return d
+
+
+def stf_sl6(bars):
+    """STF sl6: Supertrend(7, 3) flips with EMA100 side and MACD histogram growing; flat-only entries;
+    exit on the opposite Supertrend direction or a 6 x ATR stop from entry.
+    shortcut: the Pine runs without process_orders_on_close (fills at the next open, 2 ticks slippage,
+    0.06% fee) and a fixed $22,500 on $15,000 (1.5x); here fills are at the close and size is a fixed
+    1.5x of starting capital, not compounding."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    d, e, a = supertrend(h, l, c, 3.0, 7), ema(c, 100), atr(h, l, c, 14)
+    f, sl = ema(c, 12), ema(c, 26)
+    macd = [None if None in (x, y) else x - y for x, y in zip(f, sl)]
+    sig = ema(macd, 9)
+    hist = [None if None in (x, y) else x - y for x, y in zip(macd, sig)]
+
+    def step(eng, i):
+        pos = eng.position
+        if i < 1 or None in (d[i], d[i - 1], e[i], a[i], hist[i], hist[i - 1]):
+            return
+        q = 1.5 * eng.capital / c[i]
+        if d[i] == -1 and d[i - 1] == 1 and c[i] > e[i] and 0 < hist[i] > hist[i - 1] and pos == 0:
+            eng.entry(1, q)
+        if d[i] == 1 and d[i - 1] == -1 and c[i] < e[i] and 0 > hist[i] < hist[i - 1] and pos == 0:
+            eng.entry(-1, q)
+        if pos > 0 and d[i] == 1:
+            eng.close()
+        elif pos < 0 and d[i] == -1:
+            eng.close()
+        if pos > 0:
+            eng.exit(stop=eng.entry_px - 6 * a[i], direction=1)
+        if pos < 0:
+            eng.exit(stop=eng.entry_px + 6 * a[i], direction=-1)
+    return step
+
+
+def rsch_asym_donchian(bars):
+    """RSCH R5-200: long on a 55-bar high, short on a 200-bar low (always in or reversing), 100% equity;
+    exit long below the 20-bar low, exit short above the 20-bar high."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    eh, el = prev_extreme(h, 55, max), prev_extreme(l, 200, min)
+    xh, xl = prev_extreme(h, 20, max), prev_extreme(l, 20, min)
+
+    def step(eng, i):
+        pos = eng.position
+        if el[i] is None:
+            return
+        if pos > 0 and c[i] < xl[i]:
+            eng.close()
+        if pos < 0 and c[i] > xh[i]:
+            eng.close()
+        if c[i] > eh[i] and pos <= 0:
+            eng.entry(1)                         # the engine closes the short first
+        if c[i] < el[i] and pos >= 0:
+            eng.entry(-1)
+    return step
+
+
+def bb_long_fade_short(bars):
+    """Archive S4: long a close above Bollinger(20, 2) upper band above EMA100 and SMA300 (100% equity,
+    3% stop, exit below the mid); short (50% equity, no stop) a 2-bar RSI > 90 rally below SMA200,
+    covered when the close drops below SMA10."""
+    c = bars["c"]
+    mid, sd = sma(c, 20), stdev(c, 20)
+    up, _ = _bands(mid, sd, 2.0)
+    e100, s300, s200, s10 = ema(c, 100), sma(c, 300), sma(c, 200), sma(c, 10)
+    g = [0.0] + [max(c[i] - c[i - 1], 0) for i in range(1, len(c))]
+    ls = [0.0] + [max(c[i - 1] - c[i], 0) for i in range(1, len(c))]
+    ag, al = rma(g[1:], 2), rma(ls[1:], 2)
+    rsi = [None] + [None if x is None else (100 if y == 0 else 100 - 100 / (1 + x / y)) for x, y in zip(ag, al)]
+    st = {"stop": None}
+
+    def step(eng, i):
+        pos = eng.position
+        if None in (up[i], e100[i], s300[i], s200[i], rsi[i]):
+            return
+        long_in = c[i] > up[i] and c[i] > e100[i] and c[i] > s300[i]
+        if long_in and pos <= 0:
+            eng.entry(1)                         # closes a short first
+            st["stop"] = c[i] * 0.97
+        if pos > 0:
+            eng.exit(stop=st["stop"], direction=1)
+            if c[i] < mid[i]:
+                eng.close()
+        if pos < 0 and not long_in and c[i] < s10[i]:
+            eng.close()
+        elif not (pos < 0 and c[i] < s10[i]) and pos == 0 and not long_in and c[i] < s200[i] and rsi[i] > 90:
+            eng.entry(-1, eng.equity(c[i]) * 0.5 / c[i])
+    return step
+
+
+def s12_ichimoku(bars):
+    """S12 Ichimoku (20/60/120, shift 30): enter when price first gets above (below) the cloud with
+    tenkan > kijun and close > close 30 bars ago; exit on the close crossing kijun or a 3xATR trail; 1% risk."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    mid = lambda n: [None if i < n - 1 else (max(h[i - n + 1:i + 1]) + min(l[i - n + 1:i + 1])) / 2 for i in range(len(c))]
+    tk, kj, sb = mid(20), mid(60), mid(120)
+    sa = [None if None in (x, y) else (x + y) / 2 for x, y in zip(tk, kj)]
+    a = atr(h, l, c, 14)
+    D = 30
+
+    def side(i):
+        if i < D or None in (sa[i - D], sb[i - D], tk[i], kj[i]):
+            return 0
+        top, bot = max(sa[i - D], sb[i - D]), min(sa[i - D], sb[i - D])
+        if c[i] > top and tk[i] > kj[i] and c[i] > c[i - D]:
+            return 1
+        if c[i] < bot and tk[i] < kj[i] and c[i] < c[i - D]:
+            return -1
+        return 0
+    sd = [side(i) for i in range(len(c))]
+    st = {"ls": None, "ss": None}
+
+    def step(eng, i):
+        pos = eng.position
+        if a[i] is None or kj[i] is None:
+            return
+        d = 3 * a[i]
+        q = risk_qty(eng, c[i], d)
+        if pos > 0:
+            st["ls"] = max(c[i] - d if st["ls"] is None else st["ls"], c[i] - d)
+            eng.close() if c[i] < kj[i] else eng.exit(stop=st["ls"], direction=1)
+        if pos < 0:
+            st["ss"] = min(c[i] + d if st["ss"] is None else st["ss"], c[i] + d)
+            eng.close() if c[i] > kj[i] else eng.exit(stop=st["ss"], direction=-1)
+        if pos == 0 and sd[i] == 1 and sd[i - 1] != 1:
+            st["ls"] = c[i] - d
+            eng.entry(1, q)
+            eng.exit(stop=st["ls"], direction=1)
+        if pos == 0 and sd[i] == -1 and sd[i - 1] != -1:
+            st["ss"] = c[i] + d
+            eng.entry(-1, q)
+            eng.exit(stop=st["ss"], direction=-1)
+    return step
+
+
+def s16_nr7(bars):
+    """S16 Crabel NR7: within 3 bars after the narrowest-range bar of 7, a close beyond its high (low) on
+    the EMA200 side; stop at the NR bar's other end (at least 1 ATR), 3xATR trail; 1% risk."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    a, e = atr(h, l, c, 14), ema(c, 200)
+    rng = [h[i] - l[i] for i in range(len(c))]
+    st = {"nh": None, "nl": None, "nb": None, "tl": None, "ts": None}
+
+    def step(eng, i):
+        pos = eng.position
+        if i >= 6 and rng[i] == min(rng[i - 6:i + 1]):
+            st["nh"], st["nl"], st["nb"] = h[i], l[i], i
+        if a[i] is None or e[i] is None:
+            return
+        valid = st["nb"] is not None and 1 <= i - st["nb"] <= 3
+        if pos == 0 and valid and c[i] > st["nh"] and c[i] > e[i]:
+            st["tl"] = min(st["nl"], c[i] - a[i])
+            eng.entry(1, min(eng.equity(c[i]) * 0.01 / (c[i] - st["tl"]), eng.equity(c[i]) / c[i]))
+            st["nb"] = None
+        elif pos == 0 and valid and c[i] < st["nl"] and c[i] < e[i]:
+            st["ts"] = max(st["nh"], c[i] + a[i])
+            eng.entry(-1, min(eng.equity(c[i]) * 0.01 / (st["ts"] - c[i]), eng.equity(c[i]) / c[i]))
+            st["nb"] = None
+        if pos > 0:
+            st["tl"] = max(st["tl"], c[i] - 3 * a[i])
+            eng.exit(stop=st["tl"], direction=1)
+        if pos < 0:
+            st["ts"] = min(st["ts"], c[i] + 3 * a[i])
+            eng.exit(stop=st["ts"], direction=-1)
+    return step
+
+
+def _half_size_atr_bracket(bars, long_sig, short_sig, start=30):
+    """F155/F200/F203 body: flat-only, 50% of equity, 2xATR stop and 3xATR target fixed at entry."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    e, a = ema(c, 200), atr(h, l, c, 14)
+
+    def step(eng, i):
+        if eng.position != 0 or i <= start or None in (a[i], e[i]):
+            return
+        q = eng.equity(c[i]) * 0.5 / c[i]
+        if long_sig(i) and c[i] > e[i]:
+            eng.entry(1, q)
+            eng.exit(stop=c[i] - 2 * a[i], limit=c[i] + 3 * a[i])
+        elif short_sig(i) and c[i] < e[i]:
+            eng.entry(-1, q)
+            eng.exit(stop=c[i] + 2 * a[i], limit=c[i] - 3 * a[i])
+    return step
+
+
+def f203_pvi(bars):
+    """F203: Positive Volume Index crossing its EMA100, on the EMA200 side."""
+    c, v = bars["c"], bars["v"]
+    pvi = [1000.0]
+    for i in range(1, len(c)):
+        pvi.append(pvi[-1] * c[i] / c[i - 1] if v[i] > v[i - 1] else pvi[-1])
+    ps = ema(pvi, 100)
+    return _half_size_atr_bracket(bars, lambda i: i > 120 and _crossed(pvi, ps, i),
+                                  lambda i: i > 120 and _crossed(pvi, ps, i, False))
+
+
+def f200_regression_slope(bars):
+    """F200: 50-bar least-squares slope / ATR(14) crossing above +0.1 (long) or below -0.1 (short),
+    on the EMA200 side."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    n, a = 50, atr(h, l, c, 14)
+    xm, sxx = (n - 1) / 2, sum((k - (n - 1) / 2) ** 2 for k in range(n))
+    ns = [None] * len(c)
+    for i in range(n - 1, len(c)):
+        w = c[i - n + 1:i + 1]
+        m = sum(w) / n
+        slope = sum((k - xm) * (w[k] - m) for k in range(n)) / sxx
+        ns[i] = slope / a[i] if a[i] else 0.0
+    hi, lo = [0.1] * len(c), [-0.1] * len(c)
+    return _half_size_atr_bracket(bars, lambda i: _crossed(ns, hi, i), lambda i: _crossed(ns, lo, i, False))
+
+
 for _f in (s77_donchian_vr, s76_keltner_volume, s78_bollinger_regime, s70_keltner_regime, s69_donchian_strong_close,
            s68_adx_donchian, s65_liquidity_donchian):
     _f.warmup = 2700                 # SMA1200 and a 2190-bar volatility rank need ~2400 bars of history
@@ -781,5 +1035,6 @@ LONG_SHORT = [s29_donchian_ensemble, s27_trend_quality, s22_momentum_tstat, s17_
               s70_keltner_regime, s69_donchian_strong_close, s68_adx_donchian, s67_donchian_vov,
               s65_liquidity_donchian, s46_turtle_skip, s23_keltner_adx_rising, s32_keltner_adx_volume,
               s35_bbw_expansion, s21_donchian_weekday, s34_donchian_volume, s41_donchian_conviction,
-              f155_roc_thrust, s3_c8_keltner_trend]
+              f155_roc_thrust, s3_c8_keltner_trend, adx_trend, stf_sl6, rsch_asym_donchian, bb_long_fade_short,
+              s12_ichimoku, s16_nr7, f203_pvi, f200_regression_slope]
 STRATEGIES.update({f.__name__: f for f in LONG_SHORT})
