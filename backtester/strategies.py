@@ -981,8 +981,8 @@ def s16_nr7(bars):
     return step
 
 
-def _half_size_atr_bracket(bars, long_sig, short_sig, start=30):
-    """F155/F200/F203 body: flat-only, 50% of equity, 2xATR stop and 3xATR target fixed at entry."""
+def _half_size_atr_bracket(bars, long_sig, short_sig, start=30, tp=3.0):
+    """F155/F200/F203 body: flat-only, 50% of equity, 2xATR stop and tp x ATR target fixed at entry."""
     h, l, c = bars["h"], bars["l"], bars["c"]
     e, a = ema(c, 200), atr(h, l, c, 14)
 
@@ -992,10 +992,10 @@ def _half_size_atr_bracket(bars, long_sig, short_sig, start=30):
         q = eng.equity(c[i]) * 0.5 / c[i]
         if long_sig(i) and c[i] > e[i]:
             eng.entry(1, q)
-            eng.exit(stop=c[i] - 2 * a[i], limit=c[i] + 3 * a[i])
+            eng.exit(stop=c[i] - 2 * a[i], limit=c[i] + tp * a[i])
         elif short_sig(i) and c[i] < e[i]:
             eng.entry(-1, q)
-            eng.exit(stop=c[i] + 2 * a[i], limit=c[i] - 3 * a[i])
+            eng.exit(stop=c[i] + 2 * a[i], limit=c[i] - tp * a[i])
     return step
 
 
@@ -1296,11 +1296,164 @@ def s10a_vote_er(bars):
     return step
 
 
+def f181_vidya(bars):
+    """F181: fast VIDYA (alpha 2/11) crossing slow VIDYA (alpha 2/41), both scaled by |CMO(9)| / 100."""
+    c = bars["c"]
+    n = len(c)
+    k = [0.0] * n
+    for i in range(9, n):
+        up = sum(max(c[j] - c[j - 1], 0) for j in range(i - 8, i + 1))
+        dn = sum(max(c[j - 1] - c[j], 0) for j in range(i - 8, i + 1))
+        k[i] = abs(100 * (up - dn) / (up + dn)) / 100 if up + dn else 0.0
+    vf, vs = [c[0]], [c[0]]
+    for i in range(1, n):
+        vf.append(2 / 11 * k[i] * c[i] + (1 - 2 / 11 * k[i]) * vf[-1])
+        vs.append(2 / 41 * k[i] * c[i] + (1 - 2 / 41 * k[i]) * vs[-1])
+    return _half_size_atr_bracket(bars, lambda i: i > 60 and _crossed(vf, vs, i),
+                                  lambda i: i > 60 and _crossed(vf, vs, i, False))
+
+
+def f154_weekly_pivot(bars):
+    """F154: close crossing the previous UTC week's floor-pivot R1 (long) / S1 (short), on the EMA200 side."""
+    t, h, l, c = bars["t"], bars["h"], bars["l"], bars["c"]
+    r1, s1 = [None] * len(c), [None] * len(c)
+    wh = wl = ph = pl = pc = None
+    for i in range(len(c)):
+        wk = (t[i] / 86400000 + 3) // 7
+        if i and wk != (t[i - 1] / 86400000 + 3) // 7:
+            ph, pl, pc = wh, wl, c[i - 1]
+            wh, wl = h[i], l[i]
+        else:
+            wh = h[i] if wh is None else max(wh, h[i])
+            wl = l[i] if wl is None else min(wl, l[i])
+        if None not in (ph, pl, pc):
+            piv = (ph + pl + pc) / 3
+            r1[i], s1[i] = 2 * piv - pl, 2 * piv - ph
+    return _half_size_atr_bracket(bars, lambda i: _crossed(c, r1, i), lambda i: _crossed(c, s1, i, False), start=0)
+
+
+def f138_mcginley(bars):
+    """F138: McGinley Dynamic 20 crossing McGinley Dynamic 60, on the EMA200 side."""
+    c = bars["c"]
+    f, s = [c[0]], [c[0]]
+    for i in range(1, len(c)):
+        f.append(f[-1] + (c[i] - f[-1]) / (0.6 * 20 * (c[i] / f[-1]) ** 4))
+        s.append(s[-1] + (c[i] - s[-1]) / (0.6 * 60 * (c[i] / s[-1]) ** 4))
+    return _half_size_atr_bracket(bars, lambda i: _crossed(f, s, i), lambda i: _crossed(f, s, i, False), start=100)
+
+
+def alma(x, n, offset=0.85, sigma=6):
+    """Pine ta.alma: Gaussian-weighted average, weight peak at offset of the window (oldest = 0)."""
+    m, sd = offset * (n - 1), n / sigma
+    w = [math.exp(-((k - m) ** 2) / (2 * sd * sd)) for k in range(n)]
+    tot = sum(w)
+    return [None] * (n - 1) + [sum(wk * v for wk, v in zip(w, x[i - n + 1:i + 1])) / tot for i in range(n - 1, len(x))]
+
+
+def f116_alma(bars):
+    """F116: ALMA(20) crossing ALMA(80), on the EMA200 side."""
+    c = bars["c"]
+    f, s = alma(c, 20), alma(c, 80)
+    return _half_size_atr_bracket(bars, lambda i: _crossed(f, s, i), lambda i: _crossed(f, s, i, False), start=0)
+
+
+def f07a_obv_breakout(bars):
+    """F07A: OBV above (below) its prior 50-bar high (low) on a 1.5x volume surge, EMA200 side; 4xATR target."""
+    c, v = bars["c"], bars["v"]
+    obv = [0.0]
+    for i in range(1, len(c)):
+        obv.append(obv[-1] + ((c[i] > c[i - 1]) - (c[i] < c[i - 1])) * v[i])
+    hi, lo, vs = prev_extreme(obv, 50, max), prev_extreme(obv, 50, min), sma(v, 20)
+    surge = lambda i: vs[i] is not None and v[i] > vs[i] * 1.5
+    return _half_size_atr_bracket(bars, lambda i: hi[i] is not None and obv[i] > hi[i] and surge(i),
+                                  lambda i: lo[i] is not None and obv[i] < lo[i] and surge(i), start=0, tp=4.0)
+
+
+def vol_expansion_trend(bars):
+    """Volatility Expansion: 30-bar breakout on the EMA100 side while ATR(14) is above its prior 30-bar
+    average; flat only, 100% equity; 2.5xATR stop then a 3xATR ratchet behind the close."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    a, e = atr(h, l, c, 14), ema(c, 100)
+    sa = sma(a, 30)
+    top, bot = prev_extreme(h, 30, max), prev_extreme(l, 30, min)
+    st = {"sp": None}
+
+    def step(eng, i):
+        pos = eng.position
+        if i < 1 or None in (sa[i - 1], e[i], top[i]):
+            return
+        if pos == 0:
+            if c[i] > top[i] and c[i] > e[i] and a[i] > sa[i - 1]:
+                st["sp"] = c[i] - 2.5 * a[i]
+                eng.entry(1)
+                eng.exit(stop=st["sp"])
+            elif c[i] < bot[i] and c[i] < e[i] and a[i] > sa[i - 1]:
+                st["sp"] = c[i] + 2.5 * a[i]
+                eng.entry(-1)
+                eng.exit(stop=st["sp"])
+        elif pos > 0:
+            st["sp"] = max(st["sp"], c[i] - 3 * a[i])
+            eng.exit(stop=st["sp"])
+        else:
+            st["sp"] = min(st["sp"], c[i] + 3 * a[i])
+            eng.exit(stop=st["sp"])
+    return step
+
+
+def _ema_cross_trail(bars, fast, slow, long_ok, short_ok):
+    """E Regime / EMA 20-50 body: EMA cross entries (filtered), exit on the opposite cross or a 3xATR ratchet
+    behind the close; 100% equity."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    f, s, a = ema(c, fast), ema(c, slow), atr(h, l, c, 14)
+    st = {"lt": None, "stt": None}
+
+    def step(eng, i):
+        pos = eng.position
+        if a[i] is None:
+            return
+        up, dn = _crossed(f, s, i), _crossed(f, s, i, False)
+        if dn and pos > 0:
+            eng.close()
+        if up and pos < 0:
+            eng.close()
+        if up and long_ok(i):
+            eng.entry(1)
+            st["lt"] = c[i] - 3 * a[i]
+        if dn and short_ok(i):
+            eng.entry(-1)
+            st["stt"] = c[i] + 3 * a[i]
+        if pos > 0:
+            n1 = c[i] - 3 * a[i]
+            st["lt"] = n1 if st["lt"] is None else max(st["lt"], n1)
+            eng.exit(stop=st["lt"], direction=1)
+        if pos < 0:
+            n2 = c[i] + 3 * a[i]
+            st["stt"] = n2 if st["stt"] is None else min(st["stt"], n2)
+            eng.exit(stop=st["stt"], direction=-1)
+    return step
+
+
+def e_regime_trend(bars):
+    """E Regime Trend: EMA21/55 cross with close vs SMA600 regime and ADX(14) > 20."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    r, ax = sma(c, 600), adx(h, l, c)
+    ok = lambda i: None not in (r[i], ax[i]) and ax[i] > 20
+    return _ema_cross_trail(bars, 21, 55, lambda i: ok(i) and c[i] > r[i], lambda i: ok(i) and c[i] < r[i])
+
+
+def ema_cross_trail_200(bars):
+    """EMA 20/50 cross on the EMA200 side, 3xATR trail, exit on the opposite cross."""
+    c = bars["c"]
+    e = ema(c, 200)
+    return _ema_cross_trail(bars, 20, 50, lambda i: e[i] is not None and c[i] > e[i],
+                            lambda i: e[i] is not None and c[i] < e[i])
+
+
 for _f in (s77_donchian_vr, s76_keltner_volume, s78_bollinger_regime, s70_keltner_regime, s69_donchian_strong_close,
            s68_adx_donchian, s65_liquidity_donchian):
     _f.warmup = 2700                 # SMA1200 and a 2190-bar volatility rank need ~2400 bars of history
 s67_donchian_vov.warmup = 2900
-s10a_vote_er.warmup = 600            # needs close 504 bars back       # vol-of-vol adds another 180 bars before its 2190-bar rank
+s10a_vote_er.warmup = e_regime_trend.warmup = 700            # needs close 504 bars back       # vol-of-vol adds another 180 bars before its 2190-bar rank
 LONG_SHORT = [s29_donchian_ensemble, s27_trend_quality, s22_momentum_tstat, s17_macd_trend, s77_donchian_vr,
               s76_keltner_volume, f69_vwap_z, a_disp_displacement, s72_keltner_adx, s78_bollinger_regime,
               s70_keltner_regime, s69_donchian_strong_close, s68_adx_donchian, s67_donchian_vov,
@@ -1308,5 +1461,6 @@ LONG_SHORT = [s29_donchian_ensemble, s27_trend_quality, s22_momentum_tstat, s17_
               s35_bbw_expansion, s21_donchian_weekday, s34_donchian_volume, s41_donchian_conviction,
               f155_roc_thrust, s3_c8_keltner_trend, adx_trend, stf_sl6, rsch_asym_donchian, bb_long_fade_short,
               s12_ichimoku, s16_nr7, f203_pvi, f200_regression_slope, rsi_70_30_v3, f17_adx_regime, asd_deviation,
-              s19_cci, f191_vfi, dual_trend_hma, opt012_squeeze, s10a_vote_er]
+              s19_cci, f191_vfi, dual_trend_hma, opt012_squeeze, s10a_vote_er, f181_vidya, f154_weekly_pivot,
+              f138_mcginley, f116_alma, f07a_obv_breakout, vol_expansion_trend, e_regime_trend, ema_cross_trail_200]
 STRATEGIES.update({f.__name__: f for f in LONG_SHORT})
