@@ -1026,15 +1026,287 @@ def f200_regression_slope(bars):
     return _half_size_atr_bracket(bars, lambda i: _crossed(ns, hi, i), lambda i: _crossed(ns, lo, i, False))
 
 
+def rsi(c, n):
+    """Pine ta.rsi: Wilder (RMA) average gain / loss."""
+    g = [None] + [max(c[i] - c[i - 1], 0.0) for i in range(1, len(c))]
+    d = [None] + [max(c[i - 1] - c[i], 0.0) for i in range(1, len(c))]
+    ag, al = rma(g, n), rma(d, n)
+    return [None if x is None else (100.0 if y == 0 else 100 - 100 / (1 + x / y)) for x, y in zip(ag, al)]
+
+
+def wma(x, n):
+    out = [None] * len(x)
+    wsum = n * (n + 1) / 2
+    for i in range(n - 1, len(x)):
+        w = x[i - n + 1:i + 1]
+        if None not in w:
+            out[i] = sum((k + 1) * v for k, v in enumerate(w)) / wsum
+    return out
+
+
+def rsi_70_30_v3(bars):
+    """RSI 70/30 momentum v3: RSI(14) crossing up through 70 above a rising EMA200 (EMA > EMA 10 bars ago)
+    goes long, mirror for short; 100% equity, reversals; 2.5xATR initial stop, 3xATR ratchet behind the
+    close, exit when RSI crosses back through 50."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    r, a, e = rsi(c, 14), atr(h, l, c, 14), ema(c, 200)
+    lvl = lambda v: [v] * len(c)
+    r70, r30, r50 = lvl(70.0), lvl(30.0), lvl(50.0)
+    st = {"lt": None, "stt": None}
+
+    def step(eng, i):
+        pos = eng.position
+        if i < 251 or None in (r[i], a[i], e[i], e[i - 10]):
+            return
+        rev = False
+        if c[i] > e[i] and e[i] > e[i - 10] and _crossed(r, r70, i) and pos <= 0:
+            eng.entry(1)
+            st["lt"], st["stt"], rev = c[i] - 2.5 * a[i], None, pos < 0
+            eng.exit(stop=st["lt"], direction=1)
+        if c[i] < e[i] and e[i] < e[i - 10] and _crossed(r, r30, i, False) and pos >= 0:
+            eng.entry(-1)
+            st["stt"], st["lt"], rev = c[i] + 2.5 * a[i], None, pos > 0
+            eng.exit(stop=st["stt"], direction=-1)
+        if pos > 0 and not rev:
+            cand = c[i] - 3 * a[i]
+            st["lt"] = cand if st["lt"] is None else max(st["lt"], cand)
+            eng.exit(stop=st["lt"], direction=1)
+            if _crossed(r, r50, i, False):
+                eng.close()
+        if pos < 0 and not rev:
+            cand = c[i] + 3 * a[i]
+            st["stt"] = cand if st["stt"] is None else min(st["stt"], cand)
+            eng.exit(stop=st["stt"], direction=-1)
+            if _crossed(r, r50, i):
+                eng.close()
+    return step
+
+
+def f17_adx_regime(bars):
+    """F17: always long while ADX(14)'s 250-bar percent rank > 80, short while < 20, flat in between;
+    100% equity."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    rk = percentrank(adx(h, l, c), 250)
+
+    def step(eng, i):
+        pos = eng.position
+        if rk[i] is None:
+            return
+        if rk[i] > 80 and pos <= 0:
+            eng.entry(1)
+        elif rk[i] < 20 and pos >= 0:
+            eng.entry(-1)
+        elif 20 <= rk[i] <= 80 and pos != 0:
+            eng.close()
+    return step
+
+
+def asd_deviation(bars):
+    """A-SD: close beyond SMA30 +/- 2 stdev30 with stdev rising (vs 5 bars ago) on the EMA200 side; 100%
+    equity, reversals; 2xATR initial stop, 3xATR ratchet behind the close."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    m, sd, e, a = sma(c, 30), stdev(c, 30), ema(c, 200), atr(h, l, c, 14)
+    st = {"lt": None, "stt": None}
+
+    def step(eng, i):
+        pos = eng.position
+        if i < 5 or None in (sd[i], sd[i - 5], e[i], a[i]):
+            return
+        rising = sd[i] > sd[i - 5]
+        if c[i] > m[i] + 2 * sd[i] and rising and c[i] > e[i] and pos <= 0:
+            eng.entry(1)
+            st["lt"] = c[i] - 2 * a[i]
+        if c[i] < m[i] - 2 * sd[i] and rising and c[i] < e[i] and pos >= 0:
+            eng.entry(-1)
+            st["stt"] = c[i] + 2 * a[i]
+        if pos > 0:
+            n1 = c[i] - 3 * a[i]
+            st["lt"] = n1 if st["lt"] is None else max(st["lt"], n1)
+            eng.exit(stop=st["lt"], direction=1)
+        if pos < 0:
+            n2 = c[i] + 3 * a[i]
+            st["stt"] = n2 if st["stt"] is None else min(st["stt"], n2)
+            eng.exit(stop=st["stt"], direction=-1)
+    return step
+
+
+def s19_cci(bars):
+    """S19: CCI(20, hlc3) crossing +100 above EMA200 (long) / -100 below (short), flat only, 1% risk to a
+    2.5xATR stop, 3.5xATR trail behind the close; exit when CCI reaches the opposite extreme."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    tp = [(h[i] + l[i] + c[i]) / 3 for i in range(len(c))]
+    m = sma(tp, 20)
+    cci = [None] * len(c)
+    for i in range(19, len(c)):
+        md = sum(abs(v - m[i]) for v in tp[i - 19:i + 1]) / 20
+        cci[i] = (tp[i] - m[i]) / (0.015 * md) if md else 0.0
+    e, a = ema(c, 200), atr(h, l, c, 14)
+    p100, m100 = [100.0] * len(c), [-100.0] * len(c)
+    st = {"tl": None, "ts": None}
+
+    def step(eng, i):
+        pos = eng.position
+        if None in (cci[i], e[i], a[i]):
+            return
+        q = risk_qty(eng, c[i], 2.5 * a[i])
+        if pos == 0 and _crossed(cci, p100, i) and c[i] > e[i]:
+            eng.entry(1, q)
+            st["tl"] = c[i] - 2.5 * a[i]
+        if pos == 0 and _crossed(cci, m100, i, False) and c[i] < e[i]:
+            eng.entry(-1, q)
+            st["ts"] = c[i] + 2.5 * a[i]
+        if pos > 0:
+            st["tl"] = max(st["tl"], c[i] - 3.5 * a[i])
+            eng.exit(stop=st["tl"], direction=1)
+            if cci[i] < -100:
+                eng.close()
+        if pos < 0:
+            st["ts"] = min(st["ts"], c[i] + 3.5 * a[i])
+            eng.exit(stop=st["ts"], direction=-1)
+            if cci[i] > 100:
+                eng.close()
+    return step
+
+
+def f191_vfi(bars):
+    """F191: Katsanos Volume Flow Indicator (130 bars, cutoff 0.2, volume cap 2.5x); its EMA3 crossing zero on
+    the EMA200 side; 50% equity, 2xATR stop, 3xATR target."""
+    h, l, c, v = bars["h"], bars["l"], bars["c"], bars["v"]
+    n = len(c)
+    typ = [(h[i] + l[i] + c[i]) / 3 for i in range(n)]
+    inter = [0.0] + [typ[i] / typ[i - 1] - 1 for i in range(1, n)]
+    vint = stdev(inter, 30)
+    vs = sma(v, 130)
+    vave = [0.0] + [vs[i - 1] or 0.0 for i in range(1, n)]
+    vcp = [0.0] * n
+    for i in range(1, n):
+        if vint[i] is None:
+            continue
+        cut, mf, vc = 0.2 * vint[i] * c[i], typ[i] - typ[i - 1], min(v[i], vave[i] * 2.5)
+        vcp[i] = vc if mf > cut else -vc if mf < -cut else 0.0
+    vfi = [None] * n
+    for i in range(129, n):
+        vfi[i] = sum(vcp[i - 129:i + 1]) / vave[i] if vave[i] > 0 else 0.0
+    vf = ema(vfi, 3)
+    z = [0.0] * n
+    return _half_size_atr_bracket(bars, lambda i: i > 160 and _crossed(vf, z, i),
+                                  lambda i: i > 160 and _crossed(vf, z, i, False))
+
+
+def dual_trend_hma(bars):
+    """Dual Trend: HMA70 crossing EMA150 reverses into the new direction with 50% of equity; stop 3 x current
+    ATR(14) from the entry price."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    w1, w2 = wma(c, 35), wma(c, 70)
+    raw = [None if None in (x, y) else 2 * x - y for x, y in zip(w1, w2)]
+    k = next(j for j, v in enumerate(raw) if v is not None)
+    fast = [None] * k + wma(raw[k:], 8)
+    slow, a = ema(c, 150), atr(h, l, c, 14)
+
+    def step(eng, i):
+        pos = eng.position
+        if a[i] is None:
+            return
+        q = eng.equity(c[i]) * 0.5 / c[i]
+        if _crossed(fast, slow, i):
+            eng.entry(1, q)                      # closes a short first
+        if _crossed(fast, slow, i, False):
+            eng.entry(-1, q)
+        if pos > 0:
+            eng.exit(stop=eng.entry_px - 3 * a[i], direction=1)
+        if pos < 0:
+            eng.exit(stop=eng.entry_px + 3 * a[i], direction=-1)
+    return step
+
+
+def opt012_squeeze(bars):
+    """OPT-012 SQZ-BO-v2: Bollinger(20, 2) width rank (120 bars) <= 20 in the prior 5 bars, then the first close
+    outside the band; flat only, 100% equity; exit only on a 4xATR trail behind the close."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    mid, sd = sma(c, 20), stdev(c, 20)
+    up, dn = _bands(mid, sd, 2.0)
+    bbw = [None if None in (m, x) or m == 0 else 400 * x / m for m, x in zip(mid, sd)]
+    rk = percentrank(bbw, 120)
+    a = atr(h, l, c, 14)
+    st = {"lt": None, "stt": None}
+
+    def step(eng, i):
+        pos = eng.position
+        if i < 5 or a[i] is None or None in rk[i - 5:i]:
+            return
+        sq = min(rk[i - 5:i]) <= 20
+        ls = pos == 0 and sq and _crossed(c, up, i)
+        ss = pos == 0 and sq and _crossed(c, dn, i, False)
+        d = 4 * a[i]
+        if ls:
+            eng.entry(1)
+            st["lt"] = c[i] - d
+        if ss:
+            eng.entry(-1)
+            st["stt"] = c[i] + d
+        if pos > 0 or ls:
+            st["lt"] = max(c[i] - d if st["lt"] is None else st["lt"], c[i] - d)
+            eng.exit(stop=st["lt"], direction=1)
+        if pos < 0 or ss:
+            st["stt"] = min(c[i] + d if st["stt"] is None else st["stt"], c[i] + d)
+            eng.exit(stop=st["stt"], direction=-1)
+    return step
+
+
+def s10a_vote_er(bars):
+    """S10a: 4-horizon momentum vote (close vs 90/180/360/504 bars ago) >= 2 (long) or <= -2 (short) with
+    20-bar efficiency ratio >= 0.4; flat only, 1% risk to a 2xATR stop (no notional cap), 4xATR chandelier,
+    60-bar time stop."""
+    h, l, c = bars["h"], bars["l"], bars["c"]
+    a = atr(h, l, c, 14)
+    sgn = lambda x: (x > 0) - (x < 0)
+    st = {"ls": None, "lt": None, "hh": None, "ss": None, "stt": None, "ll": None, "n": 0}
+
+    def step(eng, i):
+        pos = eng.position
+        if i < 504 or a[i] is None or a[i] <= 0:
+            return
+        sc = sum(sgn(c[i] - c[i - k]) for k in (90, 180, 360, 504))
+        path = sum(abs(c[j] - c[j - 1]) for j in range(i - 19, i + 1))
+        er_ok = path > 0 and abs(c[i] - c[i - 20]) / path >= 0.4
+        q = eng.equity(c[i]) * 0.01 / (2 * a[i])
+        if pos == 0 and sc >= 2 and er_ok:
+            eng.entry(1, q)
+            st.update(ls=c[i] - 2 * a[i], lt=None, hh=h[i], n=0)
+        if pos == 0 and sc <= -2 and er_ok:
+            eng.entry(-1, q)
+            st.update(ss=c[i] + 2 * a[i], stt=None, ll=l[i], n=0)
+        tick = c[i] * 1e-6                       # stands in for syminfo.mintick
+        if pos > 0:
+            st["n"] += 1
+            st["hh"] = max(st["hh"], h[i])
+            cand = st["hh"] - 4 * a[i]
+            st["lt"] = cand if st["lt"] is None else max(st["lt"], cand)
+            eng.exit(stop=min(max(st["ls"], st["lt"]), c[i] - tick), direction=1)
+            if st["n"] >= 60:
+                eng.close()
+        if pos < 0:
+            st["n"] += 1
+            st["ll"] = min(st["ll"], l[i])
+            cand = st["ll"] + 4 * a[i]
+            st["stt"] = cand if st["stt"] is None else min(st["stt"], cand)
+            eng.exit(stop=max(min(st["ss"], st["stt"]), c[i] + tick), direction=-1)
+            if st["n"] >= 60:
+                eng.close()
+    return step
+
+
 for _f in (s77_donchian_vr, s76_keltner_volume, s78_bollinger_regime, s70_keltner_regime, s69_donchian_strong_close,
            s68_adx_donchian, s65_liquidity_donchian):
     _f.warmup = 2700                 # SMA1200 and a 2190-bar volatility rank need ~2400 bars of history
-s67_donchian_vov.warmup = 2900       # vol-of-vol adds another 180 bars before its 2190-bar rank
+s67_donchian_vov.warmup = 2900
+s10a_vote_er.warmup = 600            # needs close 504 bars back       # vol-of-vol adds another 180 bars before its 2190-bar rank
 LONG_SHORT = [s29_donchian_ensemble, s27_trend_quality, s22_momentum_tstat, s17_macd_trend, s77_donchian_vr,
               s76_keltner_volume, f69_vwap_z, a_disp_displacement, s72_keltner_adx, s78_bollinger_regime,
               s70_keltner_regime, s69_donchian_strong_close, s68_adx_donchian, s67_donchian_vov,
               s65_liquidity_donchian, s46_turtle_skip, s23_keltner_adx_rising, s32_keltner_adx_volume,
               s35_bbw_expansion, s21_donchian_weekday, s34_donchian_volume, s41_donchian_conviction,
               f155_roc_thrust, s3_c8_keltner_trend, adx_trend, stf_sl6, rsch_asym_donchian, bb_long_fade_short,
-              s12_ichimoku, s16_nr7, f203_pvi, f200_regression_slope]
+              s12_ichimoku, s16_nr7, f203_pvi, f200_regression_slope, rsi_70_30_v3, f17_adx_regime, asd_deviation,
+              s19_cci, f191_vfi, dual_trend_hma, opt012_squeeze, s10a_vote_er]
 STRATEGIES.update({f.__name__: f for f in LONG_SHORT})
